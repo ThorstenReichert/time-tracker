@@ -1,7 +1,8 @@
 //! The OQ-9 trigger benchmark (spec §2 "Testing approach"): about 100k entries (roughly 10×
 //! the expected volume). Startup load plus invariant check stays under 500 ms, and process
 //! memory with the State loaded stays under 50 MB. Also times one switch, because every
-//! command clones the State into a candidate.
+//! command clones the State into a candidate, and the task totals (R26, AC-14), because they
+//! read every booked entry of the active tasks.
 //!
 //! Run: `cargo test -p tt-app --release -- --ignored load_bench --nocapture`
 
@@ -20,6 +21,7 @@ use tt_store::{MIGRATIONS, Store};
 const ENTRIES: u64 = 100_000;
 const LOAD_LIMIT_MS: u128 = 500;
 const MEMORY_LIMIT_MB: usize = 50;
+const TASK_TOTALS_LIMIT_MS: u128 = 50;
 
 fn at(seconds: i64) -> Instant {
     Instant::from_unix_seconds(seconds).unwrap()
@@ -139,6 +141,10 @@ fn load_bench() {
     )
     .unwrap();
     let switch_ms = switching.elapsed().as_millis();
+    let totalling = Clock::now();
+    let totals = app.task_totals(&now).unwrap();
+    let totals_ms = totalling.elapsed().as_millis();
+    assert!(!totals.is_empty());
 
     println!("database file:          {size_mb} MB");
     println!("load + check:           {load_ms} ms (limit {LOAD_LIMIT_MS} ms)");
@@ -147,6 +153,7 @@ fn load_bench() {
     );
     println!("full startup incl. backup: {open_ms} ms");
     println!("one execute(Start):     {switch_ms} ms");
+    println!("task_totals:            {totals_ms} ms (limit {TASK_TOTALS_LIMIT_MS} ms)");
 
     if cfg!(debug_assertions) {
         println!("debug build: limits not checked; run with --release");
@@ -154,4 +161,8 @@ fn load_bench() {
     }
     assert!(load_ms < LOAD_LIMIT_MS, "load + check took {load_ms} ms");
     assert!(loaded_mb < MEMORY_LIMIT_MB, "process memory {loaded_mb} MB");
+    assert!(
+        totals_ms < TASK_TOTALS_LIMIT_MS,
+        "task_totals took {totals_ms} ms"
+    );
 }

@@ -74,6 +74,8 @@ enum Cmd {
     /// The archived clients and projects by client, with the projects' active periods (R2e,
     /// R2j).
     Archive,
+    /// All-time totals per active task, by client and project (R26).
+    TaskTotals,
     #[command(subcommand)]
     Settings(SettingsCmd),
     /// The whole state as JSON.
@@ -469,6 +471,7 @@ fn run(cli: Cli) -> Result<Value, Failure> {
         Cmd::Recents => return Ok(to_json(&app.recents()?)),
         Cmd::QuickSwitch { query } => return Ok(to_json(&app.quick_switch(&query)?)),
         Cmd::Archive => return Ok(to_json(&app.archive_view(&ctx)?)),
+        Cmd::TaskTotals => return Ok(to_json(&app.task_totals(&ctx)?)),
         Cmd::State => return Ok(to_json(&app.snapshot()?)),
     };
     let events = app.execute(&ctx, command)?;

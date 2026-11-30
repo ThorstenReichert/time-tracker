@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::civil;
-use tt_core::read::{self, ArchivedClient, ComboRow, EntryRow, NameCheck, Overview, TaskMatches};
+use tt_core::read::{
+    self, ArchivedClient, ComboRow, EntryRow, NameCheck, Overview, TaskMatches, TaskTotalsClient,
+};
 use tt_core::{
     Catalog, ClientId, Command, Ctx, EntryId, Event, ProjectId, State, decide, evolve_all,
 };
@@ -221,6 +223,11 @@ impl App {
     /// active periods (R2e, R2j).
     pub fn archive_view(&self, ctx: &Ctx) -> Result<Vec<ArchivedClient>, AppError> {
         self.read(|state| read::archive_view(state.catalog(), state.entries(), &ctx.tz))
+    }
+
+    /// All-time totals per active task (R26). A running entry counts up to `ctx.now`.
+    pub fn task_totals(&self, ctx: &Ctx) -> Result<Vec<TaskTotalsClient>, AppError> {
+        self.read(|state| read::task_totals(state.catalog(), state.entries(), ctx.now))
     }
 
     pub fn task_matches(&self, project: ProjectId, text: &str) -> Result<TaskMatches, AppError> {

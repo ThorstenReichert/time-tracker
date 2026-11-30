@@ -29,7 +29,7 @@ pub use catalog::{Catalog, Client, Counters, DecimalSeparator, Project, Settings
 pub use command::{Command, TaskChoice};
 pub use ctx::Ctx;
 pub use decide::decide;
-pub use entries::{Combo, Entries, Entry};
+pub use entries::{Combo, Entries, Entry, TaskTotal};
 pub use error::{DomainError, InvariantViolation, ItemRef, NameProblem, SettingProblem};
 pub use event::Event;
 pub use evolve::{evolve, evolve_all};

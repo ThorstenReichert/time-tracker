@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tt_core::read::{
     ArchivedClient, ClientBlock, ComboRow, EntryRow, Figure, NameCheck, Overview, ProjectRow,
-    TaskMatches,
+    TaskMatches, TaskTotalsClient,
 };
 use tt_core::{
     Catalog, Client, DecimalSeparator, ItemRef, Project, RoundingDirection, RoundingLevel,
@@ -184,6 +184,74 @@ impl ArchiveClientDto {
                                     first: d.first.to_string(),
                                     last: d.last.to_string(),
                                 }),
+                            })
+                        })
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// A client of the task totals, in the R26 order, with the projects that have active tasks.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTotalsClientDto {
+    pub id: u64,
+    pub name: String,
+    pub projects: Vec<TaskTotalsProjectDto>,
+}
+
+/// A project of the task totals with its active tasks, in the R26 order.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTotalsProjectDto {
+    pub id: u64,
+    pub name: String,
+    pub tasks: Vec<TaskTotalDto>,
+}
+
+/// A task's all-time raw total in seconds; `running`: the running entry is booked on it (R26).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTotalDto {
+    pub id: u64,
+    pub name: String,
+    pub seconds: i64,
+    pub running: bool,
+}
+
+impl TaskTotalsClientDto {
+    /// Adds the names from the catalog. An item missing from it is left out.
+    pub fn list(totals: &[TaskTotalsClient], catalog: &Catalog) -> Vec<Self> {
+        totals
+            .iter()
+            .filter_map(|c| {
+                let client = catalog.client(c.client)?;
+                Some(Self {
+                    id: client.id.get(),
+                    name: client.name.to_string(),
+                    projects: c
+                        .projects
+                        .iter()
+                        .filter_map(|p| {
+                            let project = catalog.project(p.project)?;
+                            Some(TaskTotalsProjectDto {
+                                id: project.id.get(),
+                                name: project.name.to_string(),
+                                tasks: p
+                                    .tasks
+                                    .iter()
+                                    .filter_map(|t| {
+                                        let task = catalog.task(t.task)?;
+                                        Some(TaskTotalDto {
+                                            id: task.id.get(),
+                                            name: task.name.to_string(),
+                                            seconds: t.seconds,
+                                            running: t.running,
+                                        })
+                                    })
+                                    .collect(),
                             })
                         })
                         .collect(),

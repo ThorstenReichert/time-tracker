@@ -528,3 +528,84 @@ fn an_archived_client_is_not_bookable_and_unarchives_as_it_was() {
     let out = s.run("2026-10-17T10:25", &["start", "--project", "2"]);
     assert_eq!(stderr_json(&out)["message"], "project 2 is archived");
 }
+
+#[test]
+fn task_totals_list_active_tasks_by_client_and_last_booking() {
+    // R26 (changes/2026-11-30-task-totals).
+    let s = Scenario::new();
+    catalog(&s);
+    let now = "2026-10-20T18:00";
+    // By name, Analysis comes before Build; by last booking, after it.
+    s.ok(now, &["task", "add", "--project", "1", "Analysis"]);
+    s.ok(now, &["task", "add", "--project", "1", "Build"]);
+    s.ok(now, &["task", "add", "--project", "2", "Spec"]);
+    // Aardvark comes after Acme and Beta by ID, but first by name.
+    s.ok(now, &["client", "add", "Aardvark"]);
+    s.ok(now, &["project", "add", "--client", "3", "Misc"]);
+    s.ok(now, &["task", "add", "--project", "4", "Plan"]);
+    // Never booked: last, although first by name.
+    s.ok(now, &["task", "add", "--project", "1", "Admin"]);
+    let add = |task: &str, start: &str, end: &str| {
+        let project = if task == "4" { "4" } else { "1" };
+        s.ok(
+            now,
+            &[
+                "entry",
+                "add",
+                "--project",
+                project,
+                "--task",
+                task,
+                "--start",
+                start,
+                "--end",
+                end,
+            ],
+        );
+    };
+    add("1", "2026-10-12T09:00", "2026-10-12T10:00");
+    add("2", "2026-10-14T09:00", "2026-10-14T09:30");
+    s.ok(
+        "2026-10-20T17:00",
+        &["start", "--project", "4", "--task", "4"],
+    );
+
+    let shape = |totals: &serde_json::Value| -> Vec<(u64, u64, u64, i64, bool)> {
+        let mut rows = Vec::new();
+        for c in totals.as_array().unwrap() {
+            for p in c["projects"].as_array().unwrap() {
+                for t in p["tasks"].as_array().unwrap() {
+                    rows.push((
+                        c["client"].as_u64().unwrap(),
+                        p["project"].as_u64().unwrap(),
+                        t["task"].as_u64().unwrap(),
+                        t["seconds"].as_i64().unwrap(),
+                        t["running"].as_bool().unwrap(),
+                    ));
+                }
+            }
+        }
+        rows
+    };
+    // Web: Build (last booked), Analysis, then the never-booked Admin. Ops has no tasks, so
+    // it's left out; Spec was never booked and shows 0.
+    let totals = s.ok(now, &["task-totals"]);
+    assert_eq!(
+        shape(&totals),
+        [
+            (3, 4, 4, 3600, true),
+            (1, 1, 2, 1800, false),
+            (1, 1, 1, 3600, false),
+            (1, 1, 5, 0, false),
+            (2, 2, 3, 0, false),
+        ]
+    );
+
+    // Archiving API takes Beta out, as it has no other project with tasks.
+    s.ok(now, &["project", "archive", "2"]);
+    let totals = s.ok(now, &["task-totals"]);
+    assert_eq!(
+        shape(&totals).iter().map(|r| r.0).collect::<Vec<_>>(),
+        [3, 1, 1, 1]
+    );
+}
