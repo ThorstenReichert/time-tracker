@@ -65,6 +65,11 @@ export const commands = {
 	getOverview: (day: string) => typedError<OverviewDto, UiError>(__TAURI_INVOKE("get_overview", { day })),
 	/**  The Archive view (R2e, R2j). Reads the archive, then the catalog for the names. */
 	getArchive: () => typedError<ArchiveClientDto[], UiError>(__TAURI_INVOKE("get_archive")),
+	/**
+	 *  The task totals of the Statistics view (R26). Reads the totals, then the catalog for the
+	 *  names.
+	 */
+	getTaskTotals: () => typedError<TaskTotalsClientDto[], UiError>(__TAURI_INVOKE("get_task_totals")),
 	getRecents: () => typedError<ComboDto[], UiError>(__TAURI_INVOKE("get_recents")),
 	quickSwitch: (query: string) => typedError<ComboDto[], UiError>(__TAURI_INVOKE("quick_switch", { query })),
 	taskMatches: (project: number, text: string) => typedError<TaskMatchesDto, UiError>(__TAURI_INVOKE("task_matches", { project, text })),
@@ -281,6 +286,28 @@ export type TaskMatchesDto = {
 	tasks: TaskDto[],
 	/**  Offer `Create "<name>"` when set. */
 	offerCreate: string | null,
+};
+
+/**  A task's all-time raw total in seconds; `running`: the running entry is booked on it (R26). */
+export type TaskTotalDto = {
+	id: number,
+	name: string,
+	seconds: number,
+	running: boolean,
+};
+
+/**  A client of the task totals, in the R26 order, with the projects that have active tasks. */
+export type TaskTotalsClientDto = {
+	id: number,
+	name: string,
+	projects: TaskTotalsProjectDto[],
+};
+
+/**  A project of the task totals with its active tasks, in the R26 order. */
+export type TaskTotalsProjectDto = {
+	id: number,
+	name: string,
+	tasks: TaskTotalDto[],
 };
 
 export type UiError = {

@@ -13,6 +13,7 @@ use crate::backend::{Backend, ctx};
 use crate::dto::{
     ArchiveClientDto, AutostartDto, CatalogDto, ComboDto, EntryDto, NameCheckDto, OverviewDto,
     RuleDto, SettingsDefaultsDto, SettingsDto, StatusDto, TaskChoiceDto, TaskMatchesDto,
+    TaskTotalsClientDto,
 };
 use crate::errors::UiError;
 use crate::hotkey::{self, HotkeyStatus};
@@ -437,6 +438,17 @@ pub async fn get_archive(backend: State<'_, Backend>) -> Res<Vec<ArchiveClientDt
     read(&backend, |app, ctx| {
         let archive = app.archive_view(ctx)?;
         Ok(ArchiveClientDto::list(&archive, &app.catalog()?))
+    })
+}
+
+/// The task totals of the Statistics view (R26). Reads the totals, then the catalog for the
+/// names.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_task_totals(backend: State<'_, Backend>) -> Res<Vec<TaskTotalsClientDto>> {
+    read(&backend, |app, ctx| {
+        let totals = app.task_totals(ctx)?;
+        Ok(TaskTotalsClientDto::list(&totals, &app.catalog()?))
     })
 }
 
