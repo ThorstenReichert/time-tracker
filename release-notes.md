@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.8.0 (unreleased)
+
+Task totals, from [changes/2026-11-30-task-totals](changes/2026-11-30-task-totals/plan.md).
+
+- **Source:** branch `feat/task-totals`, not merged yet.
+- **Database:** no migration. 0.8.0 reads a 0.7.0 database file, and 0.7.0 reads a 0.8.0 one.
+  The new per-task index exists in memory only.
+
+### What's in it
+- A new **Statistics** view, right after Daily overview. Its first section, **Task totals**,
+  lists every active task with the time ever booked on it, grouped by client and project (R26).
+  Raw hours, never rounded. Tasks that were never booked show 0.00. Archived clients and
+  projects, and projects without tasks, don't appear. Time booked on a project without a task
+  counts toward no row.
+- Clients and projects are listed by name, and tasks by their last booking, newest first.
+  Never-booked tasks come last.
+- Every client and project section starts collapsed and opens with a click.
+- The task of the running timer is marked "running", and its total grows once a minute.
+- tt-cli: `task-totals`.
+
 ## 0.7.0 (2026-11-05)
 
 Archiving clients, from [changes/2026-11-05-archive-clients](changes/2026-11-05-archive-clients/plan.md).

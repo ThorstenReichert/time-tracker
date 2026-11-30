@@ -152,4 +152,15 @@ Riskiest step: 1, because every total depends on the index being right in every 
 | AC-13 | accepted (spec); checked in the dev app, step 6 |
 
 ## Deviations
-None yet.
+- Beads: none were created. This machine's beads database was created empty by the session
+  hook, without an issue prefix, so `bd create` fails; re-initializing it
+  (`bd init --reinit-local --prefix ThorSoft_TimeTracker --skip-agents --skip-hooks`) is left
+  to the owner. The steps were tracked by this plan and one commit per step.
+- Step 1: the load benchmark gave load + check 85–93 ms and 43–45 MB of process memory (0.5.0
+  had 38 MB; limit 50 MB). The third index costs about 5 MB at 100k entries (AC-12).
+- Steps 2–5 were checked by their crate's tests and clippy, and the full gate ran after step 6
+  (as in the Archive view change). Step 2 needed a follow-up commit for a clippy
+  `type_complexity` in the test helper, which the chained command had let through.
+- Step 3: `task_totals` takes 7 ms over 100k entries in release (limit 50 ms, AC-14).
+- Step 6: the chevron of the toggles is drawn in CSS (`content: "▸" / ""`), so the button's
+  text and accessible name are the section's name alone.
