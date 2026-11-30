@@ -1410,8 +1410,13 @@ fn task_totals_state() -> State {
     )
 }
 
-/// `(task, seconds, running)` per project, per client.
-fn shape(view: &[read::TaskTotalsClient]) -> Vec<(u64, Vec<(u64, Vec<(u64, i64, bool)>)>)> {
+/// `(task, seconds, running)`.
+type TaskShape = (u64, i64, bool);
+/// `(project, tasks)`.
+type ProjectShape = (u64, Vec<TaskShape>);
+
+/// The tasks per project, per client.
+fn shape(view: &[read::TaskTotalsClient]) -> Vec<(u64, Vec<ProjectShape>)> {
     view.iter()
         .map(|c| {
             (
