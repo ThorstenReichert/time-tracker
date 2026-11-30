@@ -1,7 +1,8 @@
 # Plan: Time totals per task
 Source: [spec.md](spec.md), [intent.md](intent.md). Author: Thorsten Reichert (with Claude).
-Status: approved (owner, 2026-11-30); merged as 0.8.0 on 2026-11-30 (merge `f503894`, not
-tagged yet). Date: 2026-11-30. Branch: `feat/task-totals` (deleted).
+Status: approved (owner, 2026-11-30); released as 0.8.0 on 2026-11-30 (tag `v0.8.0` on merge
+`f503894`, see [release-notes.md](../../release-notes.md)). Date: 2026-11-30. Branch:
+`feat/task-totals` (deleted).
 Scope: all of the spec: R26 and the §2 "Windows" amendment (view order). Deferred: R20, R21
 (unchanged, from the main plan).
 

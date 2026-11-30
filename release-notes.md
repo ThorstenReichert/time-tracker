@@ -1,12 +1,15 @@
 # Release notes
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-11-30)
 
 Task totals, from [changes/2026-11-30-task-totals](changes/2026-11-30-task-totals/plan.md).
 
-- **Source:** `main`, which is the merge commit `f503894` of branch `feat/task-totals`.
-  Approved to merge by Thorsten Reichert (owner), 2026-11-30, after the stage 5 review against
-  [REVIEW.md](REVIEW.md). Not tagged and no installer built yet.
+- **Source:** tag `v0.8.0` on `main`, which is the merge commit `f503894` of branch
+  `feat/task-totals`. Approved to merge by Thorsten Reichert (owner), 2026-11-30, after the
+  stage 5 review against [REVIEW.md](REVIEW.md).
+- **Installer:** `ThorSoft TimeTracker_0.8.0_x64-setup.exe` (NSIS, per user, unsigned),
+  SHA-256 `9AC8BE167D919094996A0A5EA9A2F0BC70101A793C53352BF6454E510DF83A2B`. Built from
+  `627f61a`, which differs from the tag only in documentation.
 - **Database:** no migration. 0.8.0 reads a 0.7.0 database file, and 0.7.0 reads a 0.8.0 one.
   The new per-task index exists in memory only.
 
