@@ -311,3 +311,43 @@ fn an_archived_client_survives_a_reload_and_is_not_bookable() {
     );
     assert!(!app.quick_switch("web").unwrap().is_empty());
 }
+
+#[test]
+fn task_totals_are_the_same_after_a_reload() {
+    // R26 (changes/2026-11-30-task-totals).
+    let scratch = Scratch::new();
+    let app = scratch.open("2026-10-17T08:00");
+    setup_catalog(&app);
+    app.execute(
+        &ctx("2026-10-17T08:00"),
+        Command::CreateTask {
+            project: WEB,
+            name: "Review".into(),
+            abbreviation: None,
+        },
+    )
+    .unwrap();
+    let review = TaskChoice::Existing(tt_core::TaskId::new(1));
+    let start_task = |at: &str| {
+        app.execute(
+            &ctx(at),
+            Command::Start {
+                project: WEB,
+                task: review.clone(),
+            },
+        )
+        .unwrap();
+    };
+    start_task("2026-10-17T09:00");
+    app.execute(&ctx("2026-10-17T10:00"), start(API)).unwrap();
+    start_task("2026-10-17T10:30");
+    let now = ctx("2026-10-17T11:00");
+    let before = app.task_totals(&now).unwrap();
+    // Review: 09:00-10:00 and the running entry since 10:30.
+    assert_eq!(before[0].projects[0].tasks[0].seconds, 90 * 60);
+    assert!(before[0].projects[0].tasks[0].running);
+    drop(app);
+
+    let app = scratch.open("2026-10-17T11:00");
+    assert_eq!(app.task_totals(&now).unwrap(), before);
+}
