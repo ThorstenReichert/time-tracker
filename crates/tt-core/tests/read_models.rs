@@ -1344,3 +1344,182 @@ fn task_total_counts_the_running_entry_up_to_now() {
         total(105 * MIN, Some("2026-10-17T09:00"))
     );
 }
+
+/// Clients "beta" (1), "Acme" (2), "Zed" (3, archived), "Empty" (4, a project without tasks).
+/// Projects: Acme: Web (1), api (2), Gone (6, archived); beta: Ops (3); Zed: Old (4);
+/// Empty: Bare (5). Tasks: Web: Review (1), build (2), zulu (3, never booked), Alpha (4, never
+/// booked); api: Spec (5, running); Ops: Run (6); Old: Legacy (7); Gone: Lost (8).
+/// A Web entry without a task (09:00–12:00 on 10-15) counts toward no task.
+fn task_totals_state() -> State {
+    let client = |name: &str| Command::CreateClient {
+        name: name.into(),
+        abbreviation: None,
+        rule: RoundingRule::default(),
+    };
+    let project = |client: u64, name: &str| Command::CreateProject {
+        client: ClientId::new(client),
+        name: name.into(),
+        abbreviation: None,
+    };
+    let task = |project: u64, name: &str| Command::CreateTask {
+        project: ProjectId::new(project),
+        name: name.into(),
+        abbreviation: None,
+    };
+    let p = ProjectId::new;
+    let tk = TaskId::new;
+    run(
+        State::default(),
+        &ctx("2026-10-20T17:00"),
+        [
+            client("beta"),
+            client("Acme"),
+            client("Zed"),
+            client("Empty"),
+            project(2, "Web"),
+            project(2, "api"),
+            project(1, "Ops"),
+            project(3, "Old"),
+            project(4, "Bare"),
+            project(2, "Gone"),
+            task(1, "Review"),
+            task(1, "build"),
+            task(1, "zulu"),
+            task(1, "Alpha"),
+            task(2, "Spec"),
+            task(3, "Run"),
+            task(4, "Legacy"),
+            task(6, "Lost"),
+            add_task_entry(p(1), tk(1), "2026-10-10T09:00", "2026-10-10T10:00"),
+            add_task_entry(p(1), tk(1), "2026-10-12T09:00", "2026-10-12T09:30"),
+            add_task_entry(p(1), tk(2), "2026-10-14T09:00", "2026-10-14T09:15"),
+            add_entry(p(1), "2026-10-15T09:00", "2026-10-15T12:00"),
+            add_task_entry(p(3), tk(6), "2026-10-11T09:00", "2026-10-11T09:06"),
+            add_task_entry(p(4), tk(7), "2026-10-13T09:00", "2026-10-13T10:00"),
+            add_task_entry(p(6), tk(8), "2026-10-13T11:00", "2026-10-13T12:00"),
+            add_entry(p(5), "2026-10-13T13:00", "2026-10-13T14:00"),
+            Command::ArchiveClient {
+                id: ClientId::new(3),
+            },
+            Command::ArchiveProject { id: p(6) },
+            Command::Start {
+                project: p(2),
+                task: TaskChoice::Existing(tk(5)),
+            },
+        ],
+    )
+}
+
+/// `(task, seconds, running)` per project, per client.
+fn shape(view: &[read::TaskTotalsClient]) -> Vec<(u64, Vec<(u64, Vec<(u64, i64, bool)>)>)> {
+    view.iter()
+        .map(|c| {
+            (
+                c.client.get(),
+                c.projects
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.project.get(),
+                            p.tasks
+                                .iter()
+                                .map(|t| (t.task.get(), t.seconds, t.running))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn task_totals_lists_active_tasks_in_order() {
+    let s = task_totals_state();
+    let view = read::task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
+    assert_eq!(
+        shape(&view),
+        [
+            // Acme before beta (case-insensitive); api before Web. Zed (archived), Empty (no
+            // project with tasks) and Gone (archived) are left out.
+            (
+                2,
+                vec![
+                    (2, vec![(5, 60 * MIN, true)]),
+                    // build (last 10-14), Review (last 10-12), then the never-booked Alpha
+                    // and zulu by name. The Web entry without a task counts nowhere.
+                    (
+                        1,
+                        vec![
+                            (2, 15 * MIN, false),
+                            (1, 90 * MIN, false),
+                            (4, 0, false),
+                            (3, 0, false),
+                        ]
+                    ),
+                ]
+            ),
+            (1, vec![(3, vec![(6, 6 * MIN, false)])]),
+        ]
+    );
+    let web = &view[0].projects[1].tasks;
+    assert_eq!(web[0].last_start, Some(t("2026-10-14T09:00")));
+    assert_eq!(web[2].last_start, None);
+}
+
+#[test]
+fn task_totals_leave_out_archived_tasks() {
+    // Tasks can't be archived through a command yet, but the catalog can hold one (R2).
+    let s = task_totals_state();
+    let c = s.catalog();
+    let tasks = c.tasks().cloned().map(|mut task| {
+        if task.id == TaskId::new(2) {
+            task.archived_at = Some(t("2026-10-20T17:30"));
+        }
+        task
+    });
+    let catalog = Catalog::from_parts(
+        c.clients().cloned(),
+        c.projects().cloned(),
+        tasks,
+        c.settings().clone(),
+        c.counters(),
+    );
+    let view = read::task_totals(&catalog, s.entries(), t("2026-10-20T18:00"));
+    let web: Vec<_> = view[0].projects[1]
+        .tasks
+        .iter()
+        .map(|t| t.task.get())
+        .collect();
+    assert_eq!(web, [1, 4, 3]);
+}
+
+#[test]
+fn task_totals_count_the_running_entry_up_to_now() {
+    let s = task_totals_state();
+    let spec =
+        |now: &str| read::task_totals(s.catalog(), s.entries(), t(now))[0].projects[0].tasks[0];
+    assert_eq!(spec("2026-10-20T17:00").seconds, 0);
+    assert_eq!(spec("2026-10-20T17:45").seconds, 45 * MIN);
+}
+
+#[test]
+fn task_totals_are_empty_without_tasks() {
+    let s = catalog();
+    let s = run(
+        s,
+        &ctx("2026-10-20T18:00"),
+        [add_entry(API, "2026-10-15T09:00", "2026-10-15T10:00")],
+    );
+    // Review is Acme's only task, so only Acme / Web shows.
+    let view = read::task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
+    assert_eq!(shape(&view), [(1, vec![(1, vec![(1, 0, false)])])]);
+    assert!(
+        read::task_totals(
+            &Catalog::default(),
+            &Entries::default(),
+            t("2026-10-20T18:00")
+        )
+        .is_empty()
+    );
+}
