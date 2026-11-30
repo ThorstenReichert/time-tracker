@@ -9,7 +9,7 @@ use tt_core::testing::{at, berlin, ctx_berlin, run};
 use tt_core::{
     Catalog, ClientId, Combo, Command, Counters, Ctx, Entries, Entry, EntryId, Instant, Name,
     ProjectId, RoundingDirection, RoundingLevel, RoundingRule, RoundingUnit, Settings, State,
-    TaskChoice, TaskId,
+    TaskChoice, TaskId, TaskTotal,
 };
 
 const MIN: i64 = 60;
@@ -1208,5 +1208,139 @@ fn archive_view_days_are_local_start_dates() {
     assert_eq!(
         view[0].projects[0].period,
         period("2026-10-10", "2026-10-17")
+    );
+}
+
+// R26: changes/2026-11-30-task-totals.
+
+const REVIEW: TaskId = TaskId::new(1);
+
+fn add_task_entry(project: ProjectId, task: TaskId, start: &str, end: &str) -> Command {
+    Command::AddEntry {
+        project,
+        task: TaskChoice::Existing(task),
+        start: start.parse().unwrap(),
+        end: end.parse().unwrap(),
+        note: None,
+    }
+}
+
+fn total(seconds: i64, last_start: Option<&str>) -> TaskTotal {
+    TaskTotal {
+        seconds,
+        last_start: last_start.map(t),
+    }
+}
+
+#[test]
+fn task_total_of_an_unbooked_task_is_zero() {
+    let s = run(
+        catalog(),
+        &ctx("2026-10-20T18:00"),
+        [add_entry(WEB, "2026-10-15T09:00", "2026-10-15T10:00")],
+    );
+    // An entry on the project without a task counts toward no task.
+    assert_eq!(
+        s.entries().task_total(REVIEW, t("2026-10-20T18:00")),
+        total(0, None)
+    );
+}
+
+#[test]
+fn task_total_follows_adds_edits_moves_and_deletes() {
+    let now = ctx("2026-10-20T18:00");
+    let s = run(
+        catalog(),
+        &now,
+        [
+            Command::CreateTask {
+                project: WEB,
+                name: "Build".into(),
+                abbreviation: None,
+            },
+            add_task_entry(WEB, REVIEW, "2026-10-15T09:00", "2026-10-15T10:00"),
+            add_task_entry(WEB, REVIEW, "2026-10-12T09:00", "2026-10-12T09:30"),
+        ],
+    );
+    let build = TaskId::new(2);
+    let of = |s: &State, task| s.entries().task_total(task, now.now);
+    assert_eq!(of(&s, REVIEW), total(90 * MIN, Some("2026-10-15T09:00")));
+    assert_eq!(of(&s, build), total(0, None));
+
+    let edit = |id, task, start: &str, end: &str| Command::EditEntry {
+        id: EntryId::new(id),
+        project: WEB,
+        task,
+        start: start.parse().unwrap(),
+        end: Some(end.parse().unwrap()),
+        note: None,
+    };
+    // Editing the latest entry's start and end changes the total and the last booking.
+    let s = run(
+        s,
+        &now,
+        [edit(
+            1,
+            TaskChoice::Existing(REVIEW),
+            "2026-10-16T09:00",
+            "2026-10-16T11:00",
+        )],
+    );
+    assert_eq!(of(&s, REVIEW), total(150 * MIN, Some("2026-10-16T09:00")));
+
+    // Moving it to another task takes it out of Review and into Build.
+    let s = run(
+        s,
+        &now,
+        [edit(
+            1,
+            TaskChoice::Existing(build),
+            "2026-10-16T09:00",
+            "2026-10-16T11:00",
+        )],
+    );
+    assert_eq!(of(&s, REVIEW), total(30 * MIN, Some("2026-10-12T09:00")));
+    assert_eq!(of(&s, build), total(120 * MIN, Some("2026-10-16T09:00")));
+
+    // Moving it to no task takes it out of every task.
+    let s = run(
+        s,
+        &now,
+        [edit(
+            1,
+            TaskChoice::NoTask,
+            "2026-10-16T09:00",
+            "2026-10-16T11:00",
+        )],
+    );
+    assert_eq!(of(&s, build), total(0, None));
+
+    // Deleting a task's only entry leaves it with nothing.
+    let s = run(
+        s,
+        &now,
+        [Command::DeleteEntry {
+            id: EntryId::new(2),
+        }],
+    );
+    assert_eq!(of(&s, REVIEW), total(0, None));
+}
+
+#[test]
+fn task_total_counts_the_running_entry_up_to_now() {
+    let s = run(
+        catalog(),
+        &ctx("2026-10-17T09:00"),
+        [
+            add_task_entry(WEB, REVIEW, "2026-10-16T09:00", "2026-10-16T10:00"),
+            Command::Start {
+                project: WEB,
+                task: TaskChoice::Existing(REVIEW),
+            },
+        ],
+    );
+    assert_eq!(
+        s.entries().task_total(REVIEW, t("2026-10-17T09:45")),
+        total(105 * MIN, Some("2026-10-17T09:00"))
     );
 }

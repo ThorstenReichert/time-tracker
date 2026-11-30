@@ -57,7 +57,19 @@ pub struct Entries {
     /// The starts per project, for `start_span` (R2e). A project's set goes when its last
     /// entry does, so there are no empty sets.
     by_project: BTreeMap<ProjectId, BTreeSet<(Instant, EntryId)>>,
+    /// The starts per task, for `task_total` (R26). Entries without a task aren't in it. A
+    /// task's set goes when its last entry does, so there are no empty sets.
+    by_task: BTreeMap<TaskId, BTreeSet<(Instant, EntryId)>>,
     running: Option<EntryId>,
+}
+
+/// What a task has been booked so far (R26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskTotal {
+    /// Raw tracked seconds over all its entries; a running entry counts up to `now`.
+    pub seconds: i64,
+    /// The latest start of its entries, running or ended; `None` if it has none.
+    pub last_start: Option<Instant>,
 }
 
 impl Entries {
@@ -150,6 +162,25 @@ impl Entries {
         Some((starts.first()?.0, starts.last()?.0))
     }
 
+    /// The all-time total and the last booking of a task (R26). A named query: SQL answers it
+    /// as `SUM(COALESCE(end_utc, :now) - start_utc), MAX(start_utc) WHERE task_id = ?` from an
+    /// index on `(task_id, start_utc)` (OQ-9).
+    pub fn task_total(&self, task: TaskId, now: Instant) -> TaskTotal {
+        let Some(starts) = self.by_task.get(&task) else {
+            return TaskTotal {
+                seconds: 0,
+                last_start: None,
+            };
+        };
+        TaskTotal {
+            seconds: starts
+                .iter()
+                .map(|(_, id)| self.by_id[id].duration_until(now))
+                .sum(),
+            last_start: starts.last().map(|(start, _)| *start),
+        }
+    }
+
     /// All entries ordered by start. Only for invariant checks, never for `decide`.
     pub(crate) fn all(&self) -> impl Iterator<Item = &Entry> {
         self.by_start.iter().map(|(_, id)| &self.by_id[id])
@@ -159,15 +190,20 @@ impl Entries {
     pub(crate) fn indexes_consistent(&self) -> bool {
         let starts: BTreeSet<_> = self.by_id.values().map(|e| (e.start, e.id)).collect();
         let mut by_project = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut by_task = BTreeMap::<_, BTreeSet<_>>::new();
         for e in self.by_id.values() {
             by_project
                 .entry(e.project)
                 .or_default()
                 .insert((e.start, e.id));
+            if let Some(task) = e.task {
+                by_task.entry(task).or_default().insert((e.start, e.id));
+            }
         }
         let running: Vec<_> = self.by_id.values().filter(|e| e.is_running()).collect();
         starts == self.by_start
             && by_project == self.by_project
+            && by_task == self.by_task
             && match running.as_slice() {
                 [] => self.running.is_none(),
                 [one] => self.running == Some(one.id),
@@ -185,6 +221,12 @@ impl Entries {
             .entry(entry.project)
             .or_default()
             .insert((entry.start, entry.id));
+        if let Some(task) = entry.task {
+            self.by_task
+                .entry(task)
+                .or_default()
+                .insert((entry.start, entry.id));
+        }
         if entry.is_running() && self.running.is_none() {
             self.running = Some(entry.id);
         }
@@ -205,6 +247,14 @@ impl Entries {
             starts.remove(&(entry.start, id));
             if starts.is_empty() {
                 self.by_project.remove(&entry.project);
+            }
+        }
+        if let Some(task) = entry.task
+            && let Some(starts) = self.by_task.get_mut(&task)
+        {
+            starts.remove(&(entry.start, id));
+            if starts.is_empty() {
+                self.by_task.remove(&task);
             }
         }
         if self.running == Some(id) {

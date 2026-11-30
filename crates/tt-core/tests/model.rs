@@ -9,7 +9,8 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use tt_core::testing::{Step, advance, arb_start_ctx, arb_steps, materialize};
 use tt_core::{
-    Command, Ctx, DomainError, Entry, Event, Instant, State, TaskChoice, decide, evolve_all,
+    Command, Ctx, DomainError, Entry, Event, Instant, State, TaskChoice, TaskTotal, decide,
+    evolve_all,
 };
 
 fn all_entries(state: &State) -> Vec<&Entry> {
@@ -74,6 +75,25 @@ proptest! {
     #[test]
     fn invariants_hold_after_every_step(start in arb_start_ctx(), steps in arb_steps(200)) {
         run_session(start, &steps, |_, _| {})?;
+    }
+
+    /// R26: the per-task index answers `task_total` exactly as a scan over all entries would.
+    #[test]
+    fn task_total_matches_a_brute_force_sum(start in arb_start_ctx(), steps in arb_steps(200)) {
+        let state = run_session(start, &steps, |_, _| {})?;
+        let entries = all_entries(&state);
+        // Any `now` at or after the last start; only the running entry depends on it.
+        let Some(now) = entries.iter().map(|e| e.end.unwrap_or(e.start)).max() else {
+            return Ok(());
+        };
+        for task in state.catalog().tasks() {
+            let booked: Vec<_> = entries.iter().filter(|e| e.task == Some(task.id)).collect();
+            let expected = TaskTotal {
+                seconds: booked.iter().map(|e| e.duration_until(now)).sum(),
+                last_start: booked.iter().map(|e| e.start).max(),
+            };
+            prop_assert_eq!(state.entries().task_total(task.id, now), expected);
+        }
     }
 }
 
