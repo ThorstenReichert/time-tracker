@@ -21,6 +21,8 @@ an amendment to R2a (archive without a confirmation).
 Amended 2026-11-05 by [changes/2026-11-05-archive-clients/spec.md](changes/2026-11-05-archive-clients/spec.md):
 R2 for clients (R2g–R2k) and amendments to R2e/R2f (archived clients in the Archive view).
 OQ-7 confirmed for clients.
+Amended 2026-11-30 by [changes/2026-11-30-task-totals/spec.md](changes/2026-11-30-task-totals/spec.md):
+R26 (all-time task totals in a new Statistics view) and an amendment to §2 "Windows" (view order).
 Revised 2026-11-05 (owner): R10, the day's entries are listed newest first.
 Revised 2026-11-05 (owner): R24, an abbreviation can have up to 50 characters (was 20).
 
@@ -156,6 +158,7 @@ open questions `OQ-<n>`, areas of concern `AC-<n>`, so the plan and the reviews 
   - a share per client/project (bar or donut).
 
   Day assignment is the same as R18 step 1. Archived items are included. No rounding.
+  *The Statistics view also shows the task totals: R26 in [changes/2026-11-30-task-totals/spec.md](changes/2026-11-30-task-totals/spec.md).*
 
 ### Billing error
 - **R21 Billing error.** Per day and per billable group, `error = rounded − raw` (signed:
@@ -281,6 +284,8 @@ ThorSoft.TimeTracker/
 - **Windows:**
   - `main`: normal window with Today/Entries, Daily overview, Statistics, Billing error,
     Clients & projects, Archive (R2e) and Settings views. Closing it hides it to the tray.
+    *View order amended by [changes/2026-11-30-task-totals/spec.md](changes/2026-11-30-task-totals/spec.md):
+    Statistics comes right after Daily overview.*
   - `quick-switch`: small, frameless, always-on-top, centred. The hotkey shows and focuses
     it; it hides when it loses focus. It is created hidden at startup so it opens instantly.
 - **State sync:** `src-tauri` turns the Events published by tt-app into `data-changed`
