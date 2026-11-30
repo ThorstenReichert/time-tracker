@@ -4,7 +4,9 @@
 
 Task totals, from [changes/2026-11-30-task-totals](changes/2026-11-30-task-totals/plan.md).
 
-- **Source:** branch `feat/task-totals`, not merged yet.
+- **Source:** `main`, which is the merge commit `f503894` of branch `feat/task-totals`.
+  Approved to merge by Thorsten Reichert (owner), 2026-11-30, after the stage 5 review against
+  [REVIEW.md](REVIEW.md). Not tagged and no installer built yet.
 - **Database:** no migration. 0.8.0 reads a 0.7.0 database file, and 0.7.0 reads a 0.8.0 one.
   The new per-task index exists in memory only.
 
