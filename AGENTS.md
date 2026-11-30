@@ -17,6 +17,12 @@ This project uses **bd (beads)** for issue tracking. Run `bd prime` to see full 
 
 **Architecture in one line:** issues live in a local Dolt DB (`.beads/embeddeddolt/`, gitignored). It has no Dolt remote and isn't exported to git, so beads issues and memories exist only on this machine, not on GitHub (see "GitHub remote, local workflow" below).
 
+In a fresh clone the SessionStart hook creates that database empty and without an issue prefix,
+so `bd create` fails with "issue_prefix config is missing". The owner sets it up once with
+`bd init --reinit-local --prefix ThorSoft_TimeTracker --non-interactive --role maintainer
+--skip-agents --skip-hooks` (after `bd export` shows it is empty; the flags keep this file and
+the git hooks untouched).
+
 ## Session Completion
 
 This protocol applies when ending a Beads implementation workflow. It is subordinate to explicit user, repository, and orchestrator instructions.
@@ -47,35 +53,43 @@ follow it.
 ### GitHub remote, local workflow
 
 `origin` is the public repository https://github.com/ThorstenReichert/time-tracker. The local
-`master` tracks `origin/main`. No pull requests: changes are merged locally into `master` and pushed to `main`.
+default branch tracks `origin/main`. It is `master` in the first clone and `main` in later ones;
+below, `<default>` means whichever this clone has (`git branch --show-current` on a clean
+checkout). No pull requests: changes are merged locally into `<default>` and pushed to `main`.
 Don't propose PRs or record their absence as a gap. Rulesets on `main` require signed commits
 and forbid force pushes and deleting `main`. CI: the GitHub Actions
 workflow `.github/workflows/check.yml` runs the local gate `pwsh scripts/check.ps1` on every
 push to `main`. Its status check is `check`. The local checks stay the feedback loop and CI
 is the backstop. Where the stage skills mention a PR, CI or branch protection, use the
 equivalents below.
-- **Branch.** Start each change from an up-to-date `master` (`git pull --ff-only`) on a local
-  branch `feat/<slug>`, `fix/<slug>` or `docs/<slug>`. Small docs-only changes may be
-  committed on `master` directly.
+- **Branch.** Start each change from an up-to-date `<default>` (`git pull --ff-only`) on a
+  local branch `feat/<slug>`, `fix/<slug>` or `docs/<slug>`. Small docs-only changes may be
+  committed on `<default>` directly.
 - **Signed commits.** The repository's git config signs every commit (`commit.gpgsign`, GnuPG)
   as `ThorstenReichert@users.noreply.github.com`. Never bypass signing or change that
-  identity: `main` rejects a push with an unsigned commit.
+  identity: `main` rejects a push with an unsigned commit. A fresh clone doesn't have this
+  config: check `git config --local --get-regexp 'user|commit|gpg'` before the first commit.
+  If it is missing, it needs `user.email` (the address above), `user.signingkey` (the owner's
+  key for it), `commit.gpgsign true` and, on Windows, `gpg.program` pointing at Gpg4win's
+  `gpg.exe` (Git Bash's own gpg doesn't see the Gpg4win keyring). Ask the owner if the key is
+  missing; never commit unsigned or under another identity in the meantime.
 - **The checks:** `pwsh scripts/check.ps1` (through the `gatekeeper` subagent) before every
   merge and every push.
 - **Stage 5 review:** fresh-context reviewer subagents against `REVIEW.md`, `spec.md` and
   `plan.md`. Fixes go on the same branch as new commits. Docs-only changes need no reviewer
   subagents.
 - **Approval and merge.** The owner gives the explicit "approved to merge", then a local
-  `git merge --no-ff` of the branch into `master`. The merge commit message serves as the PR
+  `git merge --no-ff` of the branch into `<default>`. The merge commit message serves as the PR
   description: links to intent, spec and plan, the `R<n>` covered, deviations, and the check
   evidence. Then delete the merged branch (`git branch -d`).
 - **Publishing.** Push only on the owner's explicit request, never as part of a merge or
-  session close, because it is outward-facing: `git push origin master:main` (the branch
-  names differ, so a bare `git push` fails). If CI's `check` turns red, fix it on `master`
+  session close, because it is outward-facing: `git push origin <default>:main` (with
+  `master` the names differ, so a bare `git push` fails). If CI's `check` turns red, fix it on
+  `<default>`
   with a new commit; don't re-run a failed job just to get green. A release tag goes on the
   merge commit: `git tag -a v<x.y.z>`, pushed with `git push origin v<x.y.z>` on the owner's
   request. The release record (release notes, installer SHA-256) follows as a docs commit.
-- Never force-push or rewrite pushed history. If `origin/main` has commits that `master`
+- Never force-push or rewrite pushed history. If `origin/main` has commits that `<default>`
   lacks, `git pull --ff-only` them in.
 - The repository is public: commit no secrets, tokens, databases, exports or personal data.
 
