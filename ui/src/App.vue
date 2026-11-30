@@ -7,6 +7,7 @@ import { useToast } from "primevue/usetoast";
 import BrandMark from "./components/BrandMark.vue";
 import RunningBar from "./components/RunningBar.vue";
 import StatusBanner from "./components/StatusBanner.vue";
+import { navigation } from "./router";
 
 // A tray menu action (start, stop) failed; the backend has shown this window for it.
 const toast = useToast();
@@ -14,20 +15,13 @@ void listen<string>("action-failed", (event) =>
   toast.add({ severity: "error", summary: "Nothing changed", detail: event.payload, life: 8000 }),
 );
 
-const nav = [
-  { to: "/", label: "Today" },
-  { to: "/overview", label: "Daily overview" },
-  { to: "/clients", label: "Clients & projects" },
-  { to: "/archive", label: "Archive" },
-  { to: "/settings", label: "Settings" },
-];
 </script>
 
 <template>
   <div class="shell">
     <nav class="nav">
       <BrandMark />
-      <RouterLink v-for="item in nav" :key="item.to" :to="item.to" class="nav-link">{{ item.label }}</RouterLink>
+      <RouterLink v-for="item in navigation" :key="item.to" :to="item.to" class="nav-link">{{ item.label }}</RouterLink>
     </nav>
     <RunningBar />
     <StatusBanner />
