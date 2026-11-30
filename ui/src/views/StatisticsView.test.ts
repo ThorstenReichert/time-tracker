@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { flushPromises } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { emit } from "@tauri-apps/api/event";
 import type { TaskTotalsClientDto } from "../bindings";
 import { useCatalogStore } from "../stores/catalog";
-import { fakeBackend, uiError } from "../test/backend";
+import { deferred, fakeBackend, uiError } from "../test/backend";
 import { catalog } from "../test/fixtures";
 import { mountInApp } from "../test/mount";
 import { clickButton } from "../test/page";
@@ -63,6 +64,8 @@ describe("StatisticsView", () => {
     expect(tasks()).toEqual([]);
 
     await clickButton("Web");
+    const projectToggles = () => wrapper.findAll(".project-toggle").map((b) => b.attributes("aria-expanded"));
+    expect(projectToggles()).toEqual(["false", "true"]);
     expect(tasks()).toEqual([
       ["Build", "0.25"],
       ["Review", "1.50"],
@@ -84,20 +87,62 @@ describe("StatisticsView", () => {
     expect(wrapper.findAll(".running")).toHaveLength(1);
   });
 
-  it("reloads on data-changed and keeps the open sections open (R26)", async () => {
-    const { backend, tasks } = await view();
+  it("reloads on data-changed and keeps the open sections open, by section (R26)", async () => {
+    const { backend, tasks, projects } = await view();
     await clickButton("Acme");
     await clickButton("Web");
+    // API is gone (e.g. archived), so Web moves up: it stays open, and nothing else opens.
     const [acme, beta] = totals;
     const web = acme!.projects[1]!;
     backend.handlers.get_task_totals = () => [
-      { ...acme!, projects: [acme!.projects[0]!, { ...web, tasks: [{ ...web.tasks[1]!, seconds: 7200 }] }] },
+      { ...acme!, projects: [{ ...web, tasks: [{ ...web.tasks[1]!, seconds: 7200 }] }] },
       beta!,
     ];
     await emit("data-changed");
     await flushPromises();
     expect(backend.called("get_task_totals")).toHaveLength(2);
+    expect(projects()).toEqual(["Web"]);
     expect(tasks()).toEqual([["Review", "2.00"]]);
+  });
+
+  it("keeps the newest answer when an earlier load answers last", async () => {
+    const { backend, tasks } = await view();
+    await clickButton("Beta");
+    await clickButton("Ops");
+    const [, beta] = totals;
+    const ops = beta!.projects[0]!;
+    const answer = (seconds: number) => [{ ...beta!, projects: [{ ...ops, tasks: [{ ...ops.tasks[0]!, seconds }] }] }];
+    const slow = deferred<TaskTotalsClientDto[]>();
+    backend.handlers.get_task_totals = () => slow.promise;
+    await emit("data-changed");
+    backend.handlers.get_task_totals = () => answer(7200);
+    await emit("data-changed");
+    await flushPromises();
+    expect(tasks()).toEqual([["Run", "2.00"]]);
+    slow.resolve(answer(3600));
+    await flushPromises();
+    expect(tasks()).toEqual([["Run", "2.00"]]);
+  });
+
+  it("starts collapsed on every visit (R26)", async () => {
+    fakeBackend({ get_task_totals: () => totals });
+    // One Pinia for both visits, as in the app: nothing may carry the open sections over.
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const visit = async () => {
+      const wrapper = mount(StatisticsView, { attachTo: document.body, global: { plugins: [pinia] } });
+      await flushPromises();
+      return wrapper;
+    };
+    const first = await visit();
+    await clickButton("Acme", first);
+    expect(first.findAll(".project-name")).toHaveLength(2);
+    first.unmount();
+
+    const second = await visit();
+    expect(second.findAll(".client-toggle").map((b) => b.attributes("aria-expanded"))).toEqual(["false", "false"]);
+    expect(second.findAll(".project-name")).toEqual([]);
+    second.unmount();
   });
 
   it("reloads once a minute while a task runs (R26)", async () => {

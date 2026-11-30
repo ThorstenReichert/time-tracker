@@ -162,5 +162,17 @@ Riskiest step: 1, because every total depends on the index being right in every 
   (as in the Archive view change). Step 2 needed a follow-up commit for a clippy
   `type_complexity` in the test helper, which the chained command had let through.
 - Step 3: `task_totals` takes 7 ms over 100k entries in release (limit 50 ms, AC-14).
+- Stage 5 review fixes (2026-11-30), three fresh-context reviewers (tt-core; tt-app, tt-cli,
+  src-tauri and release; ui): no Important findings, nine nits, all fixed:
+  - tt-core tests: client and task names differ in case (`acme`/`Beta`, `alpha`/`Zulu`), so
+    only a case-insensitive order passes; the running project has a second task, so `running`
+    is pinned to the task, not the project.
+  - tt-cli scenario: by name the order would differ (Analysis before Build, Admin first), so it
+    pins the last-booking order and never-booked-last end to end.
+  - UI: loads are numbered and a slower earlier answer is dropped (as in OverviewView); tests
+    for the project toggle's `aria-expanded`, open sections kept by ID when a project
+    disappears, the newest answer winning, and a second visit starting collapsed with a shared
+    Pinia. A stray blank line in `App.vue`.
+  - Release notes: the Rollback section.
 - Step 6: the chevron of the toggles is drawn in CSS (`content: "▸" / ""`), so the button's
   text and accessible name are the section's name alone.

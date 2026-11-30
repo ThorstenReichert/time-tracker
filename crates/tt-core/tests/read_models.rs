@@ -1345,10 +1345,11 @@ fn task_total_counts_the_running_entry_up_to_now() {
     );
 }
 
-/// Clients "beta" (1), "Acme" (2), "Zed" (3, archived), "Empty" (4, a project without tasks).
-/// Projects: Acme: Web (1), api (2), Gone (6, archived); beta: Ops (3); Zed: Old (4);
-/// Empty: Bare (5). Tasks: Web: Review (1), build (2), zulu (3, never booked), Alpha (4, never
-/// booked); api: Spec (5, running); Ops: Run (6); Old: Legacy (7); Gone: Lost (8).
+/// Clients "Beta" (1), "acme" (2), "Zed" (3, archived), "Empty" (4, a project without tasks).
+/// Projects: acme: Web (1), api (2), Gone (6, archived); Beta: Ops (3); Zed: Old (4);
+/// Empty: Bare (5). Tasks: Web: Review (1), build (2), Zulu (3, never booked), alpha (4, never
+/// booked); api: Spec (5, running), Docs (9, never booked); Ops: Run (6); Old: Legacy (7);
+/// Gone: Lost (8). The names differ in case so that only a case-insensitive order passes.
 /// A Web entry without a task (09:00–12:00 on 10-15) counts toward no task.
 fn task_totals_state() -> State {
     let client = |name: &str| Command::CreateClient {
@@ -1372,8 +1373,8 @@ fn task_totals_state() -> State {
         State::default(),
         &ctx("2026-10-20T17:00"),
         [
-            client("beta"),
-            client("Acme"),
+            client("Beta"),
+            client("acme"),
             client("Zed"),
             client("Empty"),
             project(2, "Web"),
@@ -1384,12 +1385,13 @@ fn task_totals_state() -> State {
             project(2, "Gone"),
             task(1, "Review"),
             task(1, "build"),
-            task(1, "zulu"),
-            task(1, "Alpha"),
+            task(1, "Zulu"),
+            task(1, "alpha"),
             task(2, "Spec"),
             task(3, "Run"),
             task(4, "Legacy"),
             task(6, "Lost"),
+            task(2, "Docs"),
             add_task_entry(p(1), tk(1), "2026-10-10T09:00", "2026-10-10T10:00"),
             add_task_entry(p(1), tk(1), "2026-10-12T09:00", "2026-10-12T09:30"),
             add_task_entry(p(1), tk(2), "2026-10-14T09:00", "2026-10-14T09:15"),
@@ -1445,14 +1447,15 @@ fn task_totals_lists_active_tasks_in_order() {
     assert_eq!(
         shape(&view),
         [
-            // Acme before beta (case-insensitive); api before Web. Zed (archived), Empty (no
-            // project with tasks) and Gone (archived) are left out.
+            // acme before Beta and api before Web (case-insensitive). Zed (archived), Empty (no
+            // project with tasks) and Gone (archived) are left out. Only Spec is running, not
+            // the rest of its project.
             (
                 2,
                 vec![
-                    (2, vec![(5, 60 * MIN, true)]),
-                    // build (last 10-14), Review (last 10-12), then the never-booked Alpha
-                    // and zulu by name. The Web entry without a task counts nowhere.
+                    (2, vec![(5, 60 * MIN, true), (9, 0, false)]),
+                    // build (last 10-14), Review (last 10-12), then the never-booked alpha
+                    // and Zulu by name. The Web entry without a task counts nowhere.
                     (
                         1,
                         vec![

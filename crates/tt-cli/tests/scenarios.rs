@@ -535,13 +535,16 @@ fn task_totals_list_active_tasks_by_client_and_last_booking() {
     let s = Scenario::new();
     catalog(&s);
     let now = "2026-10-20T18:00";
-    s.ok(now, &["task", "add", "--project", "1", "Review"]);
+    // By name, Analysis comes before Build; by last booking, after it.
+    s.ok(now, &["task", "add", "--project", "1", "Analysis"]);
     s.ok(now, &["task", "add", "--project", "1", "Build"]);
     s.ok(now, &["task", "add", "--project", "2", "Spec"]);
     // Aardvark comes after Acme and Beta by ID, but first by name.
     s.ok(now, &["client", "add", "Aardvark"]);
     s.ok(now, &["project", "add", "--client", "3", "Misc"]);
     s.ok(now, &["task", "add", "--project", "4", "Plan"]);
+    // Never booked: last, although first by name.
+    s.ok(now, &["task", "add", "--project", "1", "Admin"]);
     let add = |task: &str, start: &str, end: &str| {
         let project = if task == "4" { "4" } else { "1" };
         s.ok(
@@ -584,7 +587,8 @@ fn task_totals_list_active_tasks_by_client_and_last_booking() {
         }
         rows
     };
-    // Ops has no tasks, so it's left out; Spec was never booked and shows 0.
+    // Web: Build (last booked), Analysis, then the never-booked Admin. Ops has no tasks, so
+    // it's left out; Spec was never booked and shows 0.
     let totals = s.ok(now, &["task-totals"]);
     assert_eq!(
         shape(&totals),
@@ -592,6 +596,7 @@ fn task_totals_list_active_tasks_by_client_and_last_booking() {
             (3, 4, 4, 3600, true),
             (1, 1, 2, 1800, false),
             (1, 1, 1, 3600, false),
+            (1, 1, 5, 0, false),
             (2, 2, 3, 0, false),
         ]
     );
@@ -601,6 +606,6 @@ fn task_totals_list_active_tasks_by_client_and_last_booking() {
     let totals = s.ok(now, &["task-totals"]);
     assert_eq!(
         shape(&totals).iter().map(|r| r.0).collect::<Vec<_>>(),
-        [3, 1, 1]
+        [3, 1, 1, 1]
     );
 }

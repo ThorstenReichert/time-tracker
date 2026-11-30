@@ -20,6 +20,10 @@ Task totals, from [changes/2026-11-30-task-totals](changes/2026-11-30-task-total
 - The task of the running timer is marked "running", and its total grows once a minute.
 - tt-cli: `task-totals`.
 
+### Rollback
+- **App:** uninstall it in Settings → Apps, then install the 0.7.0 installer (or build tag
+  `v0.7.0`). The data stays readable: 0.8.0 changes nothing on disk.
+
 ## 0.7.0 (2026-11-05)
 
 Archiving clients, from [changes/2026-11-05-archive-clients](changes/2026-11-05-archive-clients/plan.md).

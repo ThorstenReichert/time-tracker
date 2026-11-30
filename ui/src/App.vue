@@ -14,7 +14,6 @@ const toast = useToast();
 void listen<string>("action-failed", (event) =>
   toast.add({ severity: "error", summary: "Nothing changed", detail: event.payload, life: 8000 }),
 );
-
 </script>
 
 <template>

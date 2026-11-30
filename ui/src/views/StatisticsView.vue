@@ -17,11 +17,17 @@ const hours = (seconds: number) => formatHours(seconds, mark.value);
 const clients = ref<TaskTotalsClientDto[] | null>(null);
 const loadError = ref<string | null>(null);
 
+// Each load is numbered, so a slower answer to an earlier load can't replace a newer one.
+let lastLoad = 0;
 async function load() {
+  const asked = ++lastLoad;
   try {
-    clients.value = await call(commands.getTaskTotals());
+    const result = await call(commands.getTaskTotals());
+    if (asked !== lastLoad) return;
+    clients.value = result;
     loadError.value = null;
   } catch (e) {
+    if (asked !== lastLoad) return;
     loadError.value = errorMessage(e);
   }
 }
