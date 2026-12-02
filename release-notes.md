@@ -1,11 +1,17 @@
 # Release notes
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-02)
 
 A simpler core, from [changes/2026-12-02-simplify-core](changes/2026-12-02-simplify-core/plan.md).
 An internal change: the app looks and behaves as 0.8.0 (R27).
 
-- **Source and installer:** recorded here when the release is tagged.
+- **Source:** tag `v0.9.0` on `main`, which is the merge commit `9831063` of branch
+  `feat/simplify-core`. Approved to merge by Thorsten Reichert (owner), 2026-12-02, after the
+  stage 5 review against [REVIEW.md](REVIEW.md) and a manual check on a copy of the live
+  database.
+- **Installer:** `ThorSoft TimeTracker_0.9.0_x64-setup.exe` (NSIS, per user, unsigned),
+  SHA-256 `246B6ECFF703582B49DD9B673439973BF4E9936F65087622C63DF47E84F6E218`. Built from
+  the tagged commit `9831063`.
 - **Database:** no migration. 0.9.0 opens a 0.8.0 database file and continues its IDs, and
   0.8.0 opens a 0.9.0 one (R33).
 
