@@ -43,6 +43,9 @@ longer a driver for this decision. The new design should be idiomatic Rust anywa
 Success looks like:
 - **Same behaviour:** all tt-cli scenario tests and UI tests pass with unchanged expectations.
   Every requirement covered by today's rule tests still has a test.
+  *Amended 2026-12-02 (owner, stage 2):* except where a scenario checks the events a write
+  command prints. Without events, tt-cli prints what changed. The switch scenario checks the
+  resulting state instead (spec R34).
 - **Fewer touch points:** adding a write feature no longer needs an event, an `evolve` step or
   an in-memory index.
 - **Less code:** the non-test Rust code shrinks noticeably. The in-memory copy, the reload
