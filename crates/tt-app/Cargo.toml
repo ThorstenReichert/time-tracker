@@ -1,6 +1,6 @@
 [package]
 name = "tt-app"
-description = "The single write path: State + Store behind one lock"
+description = "The single write path: one service per command, one transaction, behind one lock"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,7 +26,6 @@ proptest = "1.12"
 tempfile = "3"
 serde_json.workspace = true
 rusqlite = { version = "0.40", features = ["bundled"] }
-memory-stats = "1.2"
 
 [lints]
 workspace = true

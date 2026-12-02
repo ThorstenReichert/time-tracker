@@ -1,6 +1,5 @@
-//! Test support (feature `test-support`): given/when helpers, a simulated time zone and
-//! clock, and the random command generator for the model-based property tests (spec §2
-//! "Testing approach"). This is the only module where the purity lints are relaxed, because
+//! Test support (feature `test-support`): a simulated time zone and clock, and the random
+//! command generator for the model-based property tests (spec §2 "Testing approach"). This is the only module where the purity lints are relaxed, because
 //! tests need tzdb lookups to build a `Ctx`.
 #![allow(clippy::disallowed_methods)]
 
@@ -8,31 +7,9 @@ use jiff::{Span, civil, tz::TimeZone};
 use proptest::prelude::*;
 
 use crate::{
-    ClientId, Command, Ctx, DomainError, EntryId, Event, Instant, ProjectId, RoundingDirection,
-    RoundingLevel, RoundingRule, RoundingUnit, Settings, State, TaskChoice, TaskId, decide,
-    evolve_all, to_local,
+    ClientId, Command, Ctx, EntryId, Instant, ProjectId, RoundingDirection, RoundingLevel,
+    RoundingRule, RoundingUnit, Settings, Snapshot, TaskChoice, TaskId, to_local,
 };
-
-/// Given: the state after `events`, starting from an empty state.
-pub fn given(events: &[Event]) -> State {
-    evolve_all(State::default(), events)
-}
-
-/// When: decides `cmd` and, if it's accepted, also evolves the state with its events, so
-/// the invariants are checked on the result (evolve does that in tests).
-pub fn when(state: &State, ctx: &Ctx, cmd: Command) -> Result<(Vec<Event>, State), DomainError> {
-    let events = decide(state, ctx, &cmd)?;
-    let next = evolve_all(state.clone(), &events);
-    Ok((events, next))
-}
-
-/// Runs commands that must all succeed, returning the final state.
-pub fn run(state: State, ctx: &Ctx, cmds: impl IntoIterator<Item = Command>) -> State {
-    cmds.into_iter().fold(state, |s, cmd| {
-        let (_, next) = when(&s, ctx, cmd.clone()).unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
-        next
-    })
-}
 
 /// The zone the model tests run in: it has both DST changes (OQ-6).
 pub fn berlin() -> TimeZone {
@@ -289,7 +266,7 @@ fn local_back(ctx: &Ctx, minutes_back: i32) -> civil::DateTime {
         .expect("in range")
 }
 
-fn task_choice(pick_: &TaskPick, state: &State, project: ProjectId) -> TaskChoice {
+fn task_choice(pick_: &TaskPick, state: &Snapshot, project: ProjectId) -> TaskChoice {
     match pick_ {
         TaskPick::NoTask => TaskChoice::NoTask,
         // Mostly tasks of the chosen project; any task otherwise, to exercise the check.
@@ -307,12 +284,13 @@ fn task_choice(pick_: &TaskPick, state: &State, project: ProjectId) -> TaskChoic
     }
 }
 
-/// Turns an abstract operation into a concrete command against `state`.
-pub fn materialize(op: &Op, state: &State, ctx: &Ctx) -> Command {
+/// Turns an abstract operation into a concrete command against `state`, the data as it is
+/// stored (entries in start order).
+pub fn materialize(op: &Op, state: &Snapshot, ctx: &Ctx) -> Command {
     let clients: Vec<ClientId> = state.catalog.clients().map(|c| c.id).collect();
     let projects: Vec<ProjectId> = state.catalog.projects().map(|p| p.id).collect();
     let tasks: Vec<TaskId> = state.catalog.tasks().map(|t| t.id).collect();
-    let entries: Vec<EntryId> = state.entries.all().map(|e| e.id).collect();
+    let entries: Vec<EntryId> = state.entries.iter().map(|e| e.id).collect();
     let project_of = |choice| pick(choice, &projects, ProjectId::new(999));
     match op {
         Op::CreateClient {

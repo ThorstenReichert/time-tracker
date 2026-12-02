@@ -241,3 +241,69 @@ fn the_catalog_check_finds_a_counter_behind_an_id() {
         "task 2 is not below the task counter"
     );
 }
+
+// The hand-built tests from the old decide_catalog.rs and decide_tracking.rs: data the rules
+// never write, as a hand-edited database could hold it (changes/2026-12-02-simplify-core).
+
+fn client(id: u64, name: &str, abbreviation: Option<&str>) -> Client {
+    Client {
+        id: ClientId::new(id),
+        name: Name::parse(name).unwrap(),
+        abbreviation: abbreviation.map(|a| tt_core::Abbreviation::parse(a).unwrap()),
+        rule: RoundingRule::default(),
+        archived_at: None,
+        created_at: t("2026-10-17T09:00"),
+    }
+}
+
+fn clients_only(clients: impl IntoIterator<Item = Client>) -> Catalog {
+    Catalog::from_parts(clients, [], [], Settings::default())
+}
+
+#[test]
+fn loaded_data_that_breaks_an_invariant_is_detected() {
+    let counters = Counters {
+        next_client: 3,
+        ..Counters::default()
+    };
+    let dup = clients_only([client(1, "Acme", None), client(2, "ACME", None)]);
+    assert!(check_catalog(&dup, &counters).is_err());
+
+    // A counter that isn't ahead of the IDs would reuse an ID.
+    let behind = clients_only([client(1, "Acme", None)]);
+    assert!(check_catalog(&behind, &Counters::default()).is_err());
+}
+
+#[test]
+fn loaded_data_with_a_name_clashing_with_an_abbreviation_is_detected() {
+    let counters = Counters {
+        next_client: 3,
+        ..Counters::default()
+    };
+    let valid = |clients: [Client; 2]| check_catalog(&clients_only(clients), &counters).is_ok();
+    assert!(valid([
+        client(1, "Acme", Some("ACME")),
+        client(2, "Beta", Some("B"))
+    ]));
+    assert!(valid([
+        client(1, "Acme", Some("B")),
+        client(2, "Beta", None)
+    ]));
+    assert!(!valid([
+        client(1, "Acme", Some("beta")),
+        client(2, "Beta", None)
+    ]));
+    assert!(!valid([
+        client(1, "Acme", Some("X")),
+        client(2, "Beta", Some("x"))
+    ]));
+}
+
+#[test]
+fn a_running_entry_on_an_archived_project_breaks_the_invariants() {
+    // The rules never write it (archiving the running project is rejected); a hand-edited
+    // database would load read-only (AC-9).
+    let entries = [entry(1, WEB, None, "2026-10-17T09:00", None)];
+    let violation = violation(&catalog(true), &entries);
+    assert!(violation.contains("archived project 1"), "{violation}");
+}

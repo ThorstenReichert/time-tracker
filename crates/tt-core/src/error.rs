@@ -124,8 +124,9 @@ impl std::fmt::Display for ItemRef {
     }
 }
 
-/// A broken invariant in a loaded or evolved `State`. After a load this means the database
-/// holds data the core would never have produced; the app then accepts no writes.
+/// A broken invariant in the stored data. At startup this means the database holds data the
+/// rules would never have written; the app then accepts no writes. After a command (debug
+/// builds and tests) it is a bug.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invariant violated: {0}")]
 pub struct InvariantViolation(pub String);

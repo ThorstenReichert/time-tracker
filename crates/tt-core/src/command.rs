@@ -1,5 +1,6 @@
 //! What a driver asks for. Commands are plain data; names arrive as raw text and are parsed
-//! by `decide`, so an invalid name is a `DomainError`, not a deserialisation failure.
+//! by the rules (`rules::catalog::Naming`), so an invalid name is a `DomainError`, not a
+//! deserialisation failure.
 
 use jiff::civil;
 use serde::{Deserialize, Serialize};

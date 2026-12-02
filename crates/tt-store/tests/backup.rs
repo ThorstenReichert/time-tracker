@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use tempfile::TempDir;
-use tt_core::testing::{ctx_berlin, run};
-use tt_core::{ClientId, Command, Event, Instant, RoundingRule, Settings, State};
+use tt_core::testing::ctx_berlin;
+use tt_core::{Client, ClientId, Instant, Name, RoundingRule, Settings};
 use tt_store::{DbLock, MIGRATIONS, Store, StoreError, keys, prune_backups, raw_setting};
 
 fn migrated(path: &Path) -> Store {
@@ -31,17 +31,20 @@ fn a_backup_is_a_complete_single_file_copy() {
     let dir = TempDir::new().unwrap();
     let mut store = migrated(&dir.path().join("t.db"));
     let ctx = ctx_berlin("2026-10-17T09:00");
-    let state = run(
-        State::default(),
-        &ctx,
-        [Command::CreateClient {
-            name: "Acme".into(),
-            abbreviation: None,
-            rule: RoundingRule::default(),
-        }],
-    );
-    let client = state.catalog().client(ClientId::new(1)).unwrap().clone();
-    store.apply(&[Event::ClientCreated { client }]).unwrap();
+    let catalog = store
+        .write(|db| {
+            db.take_id(tt_store::IdKind::Client)?;
+            db.insert_client(&Client {
+                id: ClientId::new(1),
+                name: Name::parse("Acme").unwrap(),
+                abbreviation: None,
+                rule: RoundingRule::default(),
+                archived_at: None,
+                created_at: ctx.now,
+            })?;
+            db.catalog()
+        })
+        .unwrap();
 
     let backups = dir.path().join("backups");
     let file = store.backup_to(&backups, ctx.now).unwrap();
@@ -52,7 +55,8 @@ fn a_backup_is_a_complete_single_file_copy() {
     assert_eq!(backups_in(&backups), ["timetracker-20261017T070000Z.db"]);
     let (copy, info) = Store::open(&file, MIGRATIONS).unwrap();
     assert_eq!(info.pending_migrations, 0);
-    assert_eq!(copy.load().unwrap(), state);
+    assert_eq!(copy.read(|db| db.catalog()).unwrap(), catalog);
+    assert_eq!(copy.read(|db| db.counters()).unwrap().next_client, 2);
 }
 
 #[test]
@@ -123,12 +127,12 @@ fn raw_setting_reads_before_migration_and_tolerates_missing_parts() {
     let mut store = migrated(&db);
     assert_eq!(raw_setting(&db, keys::BACKUP_DIR).unwrap(), None, "no key");
     store
-        .apply(&[Event::SettingsChanged {
-            settings: Settings {
+        .write(|db| {
+            db.write_settings(&Settings {
                 backup_dir: Some(r"D:\backups".into()),
                 ..Settings::default()
-            },
-        }])
+            })
+        })
         .unwrap();
     assert_eq!(
         raw_setting(&db, keys::BACKUP_DIR).unwrap().as_deref(),

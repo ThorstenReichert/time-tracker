@@ -2,10 +2,8 @@
 //! [`Db`] inside [`Store::read`] and [`Store::write`], and backups. No business rules: the
 //! services in tt-app decide; the SQL constraints are only a backstop.
 
-mod apply;
 mod backup;
 mod db;
-mod load;
 mod lock;
 mod migrate;
 mod raw_setting;
@@ -42,7 +40,7 @@ pub enum StoreError {
     /// The database holds a value the core can't represent.
     #[error("unreadable data: {0}")]
     Corrupt(String),
-    /// An update or delete found no row, so the database and the in-memory state differ.
+    /// An update or delete found no row: the row went away behind the app's back.
     #[error("{0} {1} is missing in the database")]
     RowMissing(&'static str, u64),
     #[error("the database has migration {0}, which this version doesn't know")]

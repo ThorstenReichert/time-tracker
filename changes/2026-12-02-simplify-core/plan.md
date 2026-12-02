@@ -318,3 +318,30 @@ once.
 - Step 4: in `write_path.rs`, the tests that reopen the database keep their names
   (`…_survives_a_reload_…`, `task_totals_are_the_same_after_a_reload`): they reopen the
   file, which is still worth testing. Only their `snapshot == load` lines are gone.
+- Step 5: of the 106 test names in the old `decide_catalog.rs`, `decide_tracking.rs`,
+  `read_models.rs` and `model.rs`, 105 exist again: in tt-app's `rules_catalog.rs` (32),
+  `rules_tracking.rs` (27), `read_models.rs` (38) and `model.rs` (3 of 4 plus the new
+  determinism test), and in tt-core's `invariants.rs` (the 3 hand-built invariant tests) and
+  `read_models.rs` (`day_bounds_follow_dst` and `archived_items_are_not_offered`, which need
+  no stored data: the latter's catalog has an archived task, which no command writes).
+  `start_span_counts_the_running_entry` has no port: no public read shows the start span of
+  a running project (it can't be archived, so the archive view never lists it). The store
+  query behind it is tested with a running entry in `tt-store/tests/db.rs`.
+- Step 5: the ported `start_span_follows_adds_edits_moves_and_deletes` reads the span through
+  the archive view, so it compares local days instead of instants. Every start in that test
+  is on a different day, so it checks the same steps. Recents with an explicit `n` now set
+  `recents_n` first, because `App::recents` reads it from the settings.
+- Step 5: tt-store's `schema.rs` keeps its tests on `Db` writes. Two are renamed because
+  their old names spoke of events: `an_empty_database_loads_as_the_empty_state` →
+  `an_empty_database_reads_as_empty`, `a_failing_event_rolls_back_the_whole_batch` →
+  `a_failing_write_rolls_back_the_whole_transaction`, and
+  `a_switch_applies_in_order_stop_then_start` → `a_switch_writes_in_order_stop_then_start`.
+  `roundtrip.rs` drops its proptest, as planned; tt-app's model test covers random sessions.
+- Step 5 (AC-17): tt-app's `model.rs` runs in about 9 s in a debug build; the tt-core version
+  it replaces took about 4 s. `cases` stays at 256.
+- Step 5, measured against `master` (the intent's "less code"): code lines without comments
+  and blank lines in tt-core + tt-store + tt-app went from 4126 to 4104 (tt-core 3144 → 2502,
+  tt-store 685 → 859, tt-app 297 → 743). So the line count is about even. What shrank is
+  the number of places a change touches: a command is now one service plus its rule helper,
+  with no `Event` variant, `evolve` arm or `apply` arm, and no second copy of the data to
+  keep equal.

@@ -5,18 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::rules::validate_settings;
-use crate::{Abbreviation, Catalog, Counters, Entry, EntryId, InvariantViolation, Name, State};
-
-impl State {
-    pub fn check_invariants(&self) -> Result<(), InvariantViolation> {
-        check_catalog(&self.catalog, &self.counters)?;
-        if !self.entries.indexes_consistent() {
-            return violation("entry indexes disagree with the entries");
-        }
-        let mut check = EntryCheck::new(&self.catalog, &self.counters);
-        self.entries.all().try_for_each(|entry| check.next(entry))
-    }
-}
+use crate::{Abbreviation, Catalog, Counters, Entry, EntryId, InvariantViolation, Name};
 
 fn violation(message: impl Into<String>) -> Result<(), InvariantViolation> {
     Err(InvariantViolation(message.into()))
