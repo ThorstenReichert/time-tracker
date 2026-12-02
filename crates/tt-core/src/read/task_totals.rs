@@ -2,10 +2,11 @@
 //! project.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Catalog, ClientId, Entries, Instant, ProjectId, TaskId};
+use crate::{Catalog, ClientId, Instant, ProjectId, TaskId, TaskTotal};
 
 /// A client of the task totals with its shown projects, in the R26 order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,10 +36,14 @@ pub struct TaskTotalRow {
 /// The task totals (R26). Active clients by name, then ID; their active projects by name, then
 /// ID; per project its active tasks, booked ones by last booking (newest first), then the
 /// never-booked ones, ties by name, then ID. Names compare case-insensitively. A project without
-/// active tasks is left out, and so is a client left without projects. Reaches the entries only
-/// through `Entries::task_total` and `Entries::running` (OQ-9).
-pub fn task_totals(catalog: &Catalog, entries: &Entries, now: Instant) -> Vec<TaskTotalsClient> {
-    let running = entries.running().and_then(|e| e.task);
+/// active tasks is left out, and so is a client left without projects. `totals` holds each
+/// booked task's total (a running entry counted up to now) and last start; a task without
+/// entries is missing from it. `running` is the task of the running entry.
+pub fn task_totals(
+    catalog: &Catalog,
+    totals: &BTreeMap<TaskId, TaskTotal>,
+    running: Option<TaskId>,
+) -> Vec<TaskTotalsClient> {
     let mut clients: Vec<_> = catalog
         .clients()
         .filter(|c| c.archived_at.is_none())
@@ -51,7 +56,10 @@ pub fn task_totals(catalog: &Catalog, entries: &Entries, now: Instant) -> Vec<Ta
                         .tasks_of(project.id)
                         .filter(|t| catalog.is_task_active(t.id))
                         .map(|t| {
-                            let total = entries.task_total(t.id, now);
+                            let total = totals.get(&t.id).copied().unwrap_or(TaskTotal {
+                                seconds: 0,
+                                last_start: None,
+                            });
                             (
                                 t,
                                 TaskTotalRow {

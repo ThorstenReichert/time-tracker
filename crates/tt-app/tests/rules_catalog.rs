@@ -1,12 +1,17 @@
-//! Given State / when Command / then Events-or-error: the catalog commands (R1, R3, R17),
-//! plan.md step 2.
+//! Given World / when Command / then Changes-and-data-or-error: the catalog commands (R1, R3,
+//! R17). The port of tt-core's `decide_catalog.rs` onto the services
+//! (changes/2026-12-02-simplify-core, plan step 3).
 
-use tt_core::testing::{ctx_berlin, given, run, when};
+mod world;
+
+use tt_app::Changes;
+use tt_core::testing::ctx_berlin;
 use tt_core::{
-    Abbreviation, Catalog, Client, ClientId, Command, Counters, DecimalSeparator, DomainError,
-    Entries, Event, ItemRef, Name, NameProblem, ProjectId, RoundingDirection, RoundingLevel,
-    RoundingRule, RoundingUnit, SettingProblem, Settings, State, TaskId,
+    Abbreviation, Client, ClientId, Command, Counters, DecimalSeparator, DomainError, ItemRef,
+    Name, NameProblem, ProjectId, RoundingDirection, RoundingLevel, RoundingRule, RoundingUnit,
+    SettingProblem, Settings, Snapshot, TaskId,
 };
+use world::{SnapshotExt, World, run, when};
 
 fn ctx() -> tt_core::Ctx {
     ctx_berlin("2026-10-17T09:00")
@@ -37,9 +42,9 @@ fn create_task(project: u64, name: &str) -> Command {
 }
 
 /// Acme (1) with Web (1) and its task Review (1); Beta (2) with API (2).
-fn acme_and_beta() -> State {
+fn acme_and_beta() -> World {
     run(
-        State::default(),
+        World::empty(),
         &ctx(),
         [
             create_client("Acme"),
@@ -51,6 +56,37 @@ fn acme_and_beta() -> State {
     )
 }
 
+/// `when`, and the world with `cmd` applied, for the next step.
+fn step(world: World, cmd: Command) -> (Changes, Snapshot, World) {
+    let (changes, snapshot) = when(&world, &ctx(), cmd.clone()).unwrap();
+    (changes, snapshot, run(world, &ctx(), [cmd]))
+}
+
+/// The IDs the next create of each kind gets (the snapshot holds no counters): a new client,
+/// a project and a task under it, and a timer started on that project.
+fn next_ids(world: &World) -> Counters {
+    let world = run(world.clone(), &ctx(), [create_client("Zeta")]);
+    let client = world.snapshot().catalog().client_called("zeta").unwrap().id;
+    let world = run(world, &ctx(), [create_project(client.get(), "Zeta")]);
+    let snapshot = world.snapshot();
+    let project = snapshot
+        .catalog()
+        .project_called(client, "zeta")
+        .unwrap()
+        .id;
+    let start = Command::Start {
+        project,
+        task: tt_core::TaskChoice::NoTask,
+    };
+    let s = run(world, &ctx(), [create_task(project.get(), "Zeta"), start]).snapshot();
+    Counters {
+        next_client: client.get(),
+        next_project: project.get(),
+        next_task: s.catalog().task_called(project, "zeta").unwrap().id.get(),
+        next_entry: s.running().unwrap().id.get(),
+    }
+}
+
 #[test]
 fn create_client_emits_the_full_row_with_the_next_id() {
     let rule = RoundingRule {
@@ -58,42 +94,39 @@ fn create_client_emits_the_full_row_with_the_next_id() {
         direction: RoundingDirection::Up,
         level: RoundingLevel::Client,
     };
-    let (events, state) = when(
-        &given(&[]),
-        &ctx(),
-        Command::CreateClient {
-            name: "  Acme ".into(),
+    let cmd = Command::CreateClient {
+        name: "  Acme ".into(),
+        abbreviation: None,
+        rule,
+    };
+    let (changes, snapshot) = when(&World::empty(), &ctx(), cmd.clone()).unwrap();
+    assert_eq!(changes, Changes::CATALOG);
+    assert_eq!(
+        snapshot.catalog().client(ClientId::new(1)),
+        Some(&Client {
+            id: ClientId::new(1),
+            name: Name::parse("Acme").unwrap(),
             abbreviation: None,
             rule,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        events,
-        [Event::ClientCreated {
-            client: Client {
-                id: ClientId::new(1),
-                name: Name::parse("Acme").unwrap(),
-                abbreviation: None,
-                rule,
-                archived_at: None,
-                created_at: ctx().now,
-            }
-        }]
+            archived_at: None,
+            created_at: ctx().now,
+        })
     );
-    assert_eq!(state.catalog().counters().next_client, 2);
+    let world = run(World::empty(), &ctx(), [cmd]);
+    assert_eq!(next_ids(&world).next_client, 2);
 }
 
 #[test]
 fn ids_increase_per_kind() {
-    let state = acme_and_beta();
-    let c = state.catalog();
+    let world = acme_and_beta();
+    let snapshot = world.snapshot();
+    let c = snapshot.catalog();
     let clients: Vec<_> = c.clients().map(|c| c.id.get()).collect();
     let projects: Vec<_> = c.projects().map(|p| (p.id.get(), p.client.get())).collect();
     assert_eq!(clients, [1, 2]);
     assert_eq!(projects, [(1, 1), (2, 2)]);
     assert_eq!(
-        c.counters(),
+        next_ids(&world),
         Counters {
             next_client: 3,
             next_project: 3,
@@ -117,7 +150,7 @@ fn client_names_are_unique_ignoring_case() {
 #[test]
 fn invalid_names_are_rejected() {
     assert_eq!(
-        when(&given(&[]), &ctx(), create_client(" ")).unwrap_err(),
+        when(&World::empty(), &ctx(), create_client(" ")).unwrap_err(),
         DomainError::InvalidName(NameProblem::Empty)
     );
 }
@@ -128,7 +161,7 @@ fn update_client_renames_and_changes_the_rule() {
         unit: RoundingUnit::M6,
         ..RoundingRule::default()
     };
-    let (events, state) = when(
+    let (changes, snapshot) = when(
         &acme_and_beta(),
         &ctx(),
         Command::UpdateClient {
@@ -139,22 +172,16 @@ fn update_client_renames_and_changes_the_rule() {
         },
     )
     .unwrap();
-    assert_eq!(
-        events,
-        [Event::ClientUpdated {
-            id: ClientId::new(1),
-            name: Name::parse("Acme GmbH").unwrap(),
-            abbreviation: None,
-            rule
-        }]
-    );
-    let acme = state.catalog().client(ClientId::new(1)).unwrap();
+    assert_eq!(changes, Changes::CATALOG);
+    let acme = snapshot.catalog().client(ClientId::new(1)).unwrap();
+    assert_eq!(acme.name, Name::parse("Acme GmbH").unwrap());
+    assert_eq!(acme.abbreviation, None);
     assert_eq!((acme.name.as_str(), acme.rule), ("Acme GmbH", rule));
 }
 
 #[test]
 fn a_case_only_rename_of_the_item_itself_is_allowed() {
-    let (events, _) = when(
+    let (changes, _) = when(
         &acme_and_beta(),
         &ctx(),
         Command::UpdateClient {
@@ -165,8 +192,8 @@ fn a_case_only_rename_of_the_item_itself_is_allowed() {
         },
     )
     .unwrap();
-    assert_eq!(events.len(), 1);
-    let (events, _) = when(
+    assert_eq!(changes, Changes::CATALOG);
+    let (changes, _) = when(
         &acme_and_beta(),
         &ctx(),
         Command::UpdateTask {
@@ -176,7 +203,7 @@ fn a_case_only_rename_of_the_item_itself_is_allowed() {
         },
     )
     .unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(changes, Changes::CATALOG);
 }
 
 #[test]
@@ -202,7 +229,7 @@ fn renaming_to_another_items_name_is_rejected() {
 
 #[test]
 fn an_unchanged_update_emits_nothing() {
-    let (events, _) = when(
+    let (changes, _) = when(
         &acme_and_beta(),
         &ctx(),
         Command::UpdateProject {
@@ -212,16 +239,16 @@ fn an_unchanged_update_emits_nothing() {
         },
     )
     .unwrap();
-    assert!(events.is_empty());
+    assert!(changes.is_empty());
 }
 
 #[test]
 fn project_names_are_unique_per_client_only() {
-    let state = acme_and_beta();
+    let world = acme_and_beta();
     // "API" exists under Beta, so it's free under Acme.
-    assert!(when(&state, &ctx(), create_project(1, "API")).is_ok());
+    assert!(when(&world, &ctx(), create_project(1, "API")).is_ok());
     assert_eq!(
-        when(&state, &ctx(), create_project(2, "api")).unwrap_err(),
+        when(&world, &ctx(), create_project(2, "api")).unwrap_err(),
         DomainError::DuplicateName {
             existing: ItemRef::Project(ProjectId::new(2))
         }
@@ -230,10 +257,10 @@ fn project_names_are_unique_per_client_only() {
 
 #[test]
 fn task_names_are_unique_per_project_only() {
-    let state = acme_and_beta();
-    assert!(when(&state, &ctx(), create_task(2, "Review")).is_ok());
+    let world = acme_and_beta();
+    assert!(when(&world, &ctx(), create_task(2, "Review")).is_ok());
     assert_eq!(
-        when(&state, &ctx(), create_task(1, " REVIEW ")).unwrap_err(),
+        when(&world, &ctx(), create_task(1, " REVIEW ")).unwrap_err(),
         DomainError::DuplicateName {
             existing: ItemRef::Task(TaskId::new(1))
         }
@@ -242,18 +269,18 @@ fn task_names_are_unique_per_project_only() {
 
 #[test]
 fn unknown_parents_are_rejected() {
-    let state = acme_and_beta();
+    let world = acme_and_beta();
     assert_eq!(
-        when(&state, &ctx(), create_project(9, "X")).unwrap_err(),
+        when(&world, &ctx(), create_project(9, "X")).unwrap_err(),
         DomainError::UnknownClient(ClientId::new(9))
     );
     assert_eq!(
-        when(&state, &ctx(), create_task(9, "X")).unwrap_err(),
+        when(&world, &ctx(), create_task(9, "X")).unwrap_err(),
         DomainError::UnknownProject(ProjectId::new(9))
     );
     assert_eq!(
         when(
-            &state,
+            &world,
             &ctx(),
             Command::UpdateTask {
                 id: TaskId::new(9),
@@ -268,30 +295,25 @@ fn unknown_parents_are_rejected() {
 
 #[test]
 fn settings_are_validated() {
-    let state = acme_and_beta();
+    let world = acme_and_beta();
     let ok = Settings {
         hotkey: Some("Ctrl+Alt+K".into()),
         decimal_separator: DecimalSeparator::Comma,
         ..Settings::default()
     };
-    let (events, next) = when(
-        &state,
+    let (changes, next) = when(
+        &world,
         &ctx(),
         Command::UpdateSettings {
             settings: ok.clone(),
         },
     )
     .unwrap();
-    assert_eq!(
-        events,
-        [Event::SettingsChanged {
-            settings: ok.clone()
-        }]
-    );
+    assert_eq!(changes, Changes::SETTINGS);
     assert_eq!(next.catalog().settings(), &ok);
 
     let bad = |settings: Settings| {
-        when(&state, &ctx(), Command::UpdateSettings { settings }).unwrap_err()
+        when(&world, &ctx(), Command::UpdateSettings { settings }).unwrap_err()
     };
     assert_eq!(
         bad(Settings {
@@ -331,7 +353,7 @@ fn settings_are_validated() {
             ..Settings::default()
         };
         assert!(
-            when(&state, &ctx(), Command::UpdateSettings { settings }).is_ok(),
+            when(&world, &ctx(), Command::UpdateSettings { settings }).is_ok(),
             "{full}"
         );
     }
@@ -339,52 +361,10 @@ fn settings_are_validated() {
 
 #[test]
 fn a_rejected_command_changes_nothing() {
-    let state = acme_and_beta();
-    let before = state.clone();
-    assert!(when(&state, &ctx(), create_client("acme")).is_err());
-    assert_eq!(state, before);
-}
-
-#[test]
-fn loaded_data_that_breaks_an_invariant_is_detected() {
-    let client = |id: u64, name: &str| Client {
-        id: ClientId::new(id),
-        name: Name::parse(name).unwrap(),
-        abbreviation: None,
-        rule: RoundingRule::default(),
-        archived_at: None,
-        created_at: ctx().now,
-    };
-    let counters = Counters {
-        next_client: 3,
-        ..Counters::default()
-    };
-    let dup = Catalog::from_parts(
-        [client(1, "Acme"), client(2, "ACME")],
-        [],
-        [],
-        Settings::default(),
-        counters,
-    );
-    assert!(
-        State::from_parts(dup, Entries::default())
-            .check_invariants()
-            .is_err()
-    );
-
-    // A counter that isn't ahead of the IDs would reuse an ID.
-    let behind = Catalog::from_parts(
-        [client(1, "Acme")],
-        [],
-        [],
-        Settings::default(),
-        Counters::default(),
-    );
-    assert!(
-        State::from_parts(behind, Entries::default())
-            .check_invariants()
-            .is_err()
-    );
+    let world = acme_and_beta();
+    let before = world.snapshot();
+    assert!(when(&world, &ctx(), create_client("acme")).is_err());
+    assert_eq!(world.snapshot(), before);
 }
 
 #[test]
@@ -394,9 +374,10 @@ fn commands_and_events_serialise_as_tagged_plain_data() {
         json,
         r#"{"type":"CreateClient","name":"Acme","abbreviation":null,"rule":{"unit":15,"direction":"nearest","level":"project"}}"#
     );
-    let state = acme_and_beta();
-    let round_trip: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
-    assert_eq!(round_trip, state);
+    let snapshot = acme_and_beta().snapshot();
+    let round_trip: Snapshot =
+        serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
+    assert_eq!(round_trip, snapshot);
 }
 
 // Abbreviations (R24) and the shared namespace of names and abbreviations (R1).
@@ -414,7 +395,7 @@ fn update_project(id: u64, name: &str, abbreviation: Option<String>) -> Command 
 }
 
 /// Acme (1) with Web (1, "W") and its task Review (1, "Rev"), and Mobile (3).
-fn with_abbreviations() -> State {
+fn with_abbreviations() -> World {
     run(
         acme_and_beta(),
         &ctx(),
@@ -434,87 +415,78 @@ const LONG: &str = "Northwind Instruments: adaptive signal calibration pipeline"
 
 #[test]
 fn an_abbreviation_is_set_on_create_and_changed_or_removed_on_update() {
-    let (events, state) = when(
-        &acme_and_beta(),
-        &ctx(),
+    let (changes, snapshot, world) = step(
+        acme_and_beta(),
         Command::CreateProject {
             client: ClientId::new(1),
             name: LONG.into(),
             abbreviation: abbr(" ASCP "),
         },
-    )
-    .unwrap();
-    let Event::ProjectCreated { project } = &events[0] else {
-        panic!("{events:?}");
-    };
+    );
+    assert_eq!(changes, Changes::CATALOG);
+    let project = snapshot.catalog().project(ProjectId::new(3)).unwrap();
     assert_eq!(
         project.abbreviation,
         Some(Abbreviation::parse("ASCP").unwrap())
     );
     assert_eq!(project.short_name(), "ASCP");
 
-    let (events, state) = when(&state, &ctx(), update_project(3, LONG, abbr("ascp2"))).unwrap();
+    let (changes, snapshot, world) = step(world, update_project(3, LONG, abbr("ascp2")));
+    assert_eq!(changes, Changes::CATALOG);
+    let project = snapshot.catalog().project(ProjectId::new(3)).unwrap();
+    assert_eq!(project.name, Name::parse(LONG).unwrap());
     assert_eq!(
-        events,
-        [Event::ProjectUpdated {
-            id: ProjectId::new(3),
-            name: Name::parse(LONG).unwrap(),
-            abbreviation: Some(Abbreviation::parse("ascp2").unwrap()),
-        }]
+        project.abbreviation,
+        Some(Abbreviation::parse("ascp2").unwrap())
     );
     // Blank text removes it.
-    let (events, state) = when(&state, &ctx(), update_project(3, LONG, abbr("  "))).unwrap();
-    assert!(matches!(
-        &events[..],
-        [Event::ProjectUpdated {
-            abbreviation: None,
-            ..
-        }]
-    ));
-    let project = state.catalog().project(ProjectId::new(3)).unwrap();
+    let (changes, snapshot, _) = step(world, update_project(3, LONG, abbr("  ")));
+    assert_eq!(changes, Changes::CATALOG);
+    let project = snapshot.catalog().project(ProjectId::new(3)).unwrap();
+    assert_eq!(project.abbreviation, None);
     assert_eq!(project.short_name(), LONG);
 }
 
 #[test]
 fn an_update_without_a_change_emits_nothing() {
-    let state = with_abbreviations();
-    let (events, _) = when(&state, &ctx(), update_project(1, "Web", abbr("W"))).unwrap();
-    assert!(events.is_empty());
-    let (events, _) = when(&state, &ctx(), update_project(1, "Web", abbr("w"))).unwrap();
-    assert_eq!(events.len(), 1, "a case change is a change");
+    let world = with_abbreviations();
+    let (changes, _) = when(&world, &ctx(), update_project(1, "Web", abbr("W"))).unwrap();
+    assert!(changes.is_empty());
+    let (changes, _) = when(&world, &ctx(), update_project(1, "Web", abbr("w"))).unwrap();
+    assert_eq!(changes, Changes::CATALOG, "a case change is a change");
 }
 
 #[test]
 fn an_abbreviation_may_not_clash_with_a_sibling_name_or_abbreviation() {
-    let state = with_abbreviations();
+    let world = with_abbreviations();
     let web = ItemRef::Project(ProjectId::new(1));
     // New abbreviation vs a sibling's name and abbreviation, ignoring case.
     for clash in ["web", "w"] {
         assert_eq!(
-            when(&state, &ctx(), update_project(3, "Mobile", abbr(clash))).unwrap_err(),
+            when(&world, &ctx(), update_project(3, "Mobile", abbr(clash))).unwrap_err(),
             DomainError::DuplicateAbbreviation { existing: web },
             "{clash}"
         );
     }
     // New name vs a sibling's abbreviation.
     assert_eq!(
-        when(&state, &ctx(), update_project(3, "W", None)).unwrap_err(),
+        when(&world, &ctx(), update_project(3, "W", None)).unwrap_err(),
         DomainError::DuplicateName { existing: web }
     );
     assert_eq!(
-        when(&state, &ctx(), create_project(1, "w")).unwrap_err(),
+        when(&world, &ctx(), create_project(1, "w")).unwrap_err(),
         DomainError::DuplicateName { existing: web }
     );
     // Tasks and clients follow the same rule.
     assert_eq!(
-        when(&state, &ctx(), create_task(1, "REV")).unwrap_err(),
+        when(&world, &ctx(), create_task(1, "REV")).unwrap_err(),
         DomainError::DuplicateName {
             existing: ItemRef::Task(TaskId::new(1))
         }
     );
     assert_eq!(
         when(
-            &state,
+            &world,
             &ctx(),
             Command::CreateClient {
                 name: "Gamma".into(),
@@ -531,15 +503,15 @@ fn an_abbreviation_may_not_clash_with_a_sibling_name_or_abbreviation() {
 
 #[test]
 fn the_namespace_is_per_parent_and_an_item_may_reuse_its_own_name() {
-    let state = with_abbreviations();
+    let world = with_abbreviations();
     // Another client's project may use the same abbreviation.
-    assert!(when(&state, &ctx(), update_project(2, "API", abbr("W"))).is_ok());
+    assert!(when(&world, &ctx(), update_project(2, "API", abbr("W"))).is_ok());
     // An item's abbreviation may equal its own name.
-    assert!(when(&state, &ctx(), update_project(1, "Web", abbr("WEB"))).is_ok());
+    assert!(when(&world, &ctx(), update_project(1, "Web", abbr("WEB"))).is_ok());
     // A task created on the fly (R3) can't take a sibling's abbreviation as its name.
     assert_eq!(
         when(
-            &state,
+            &world,
             &ctx(),
             Command::Start {
                 project: ProjectId::new(1),
@@ -555,10 +527,10 @@ fn the_namespace_is_per_parent_and_an_item_may_reuse_its_own_name() {
 
 #[test]
 fn abbreviations_take_up_to_50_characters() {
-    let state = acme_and_beta();
+    let world = acme_and_beta();
     assert!(
         when(
-            &state,
+            &world,
             &ctx(),
             update_project(1, "Web", abbr(&"x".repeat(50)))
         )
@@ -568,10 +540,10 @@ fn abbreviations_take_up_to_50_characters() {
 
 #[test]
 fn invalid_abbreviations_are_rejected() {
-    let state = acme_and_beta();
+    let world = acme_and_beta();
     assert_eq!(
         when(
-            &state,
+            &world,
             &ctx(),
             update_project(1, "Web", abbr(&"x".repeat(51)))
         )
@@ -581,97 +553,38 @@ fn invalid_abbreviations_are_rejected() {
         })
     );
     assert_eq!(
-        when(&state, &ctx(), update_project(1, "Web", abbr("a\nb"))).unwrap_err(),
+        when(&world, &ctx(), update_project(1, "Web", abbr("a\nb"))).unwrap_err(),
         DomainError::InvalidAbbreviation(NameProblem::ControlCharacter)
     );
 }
 
 #[test]
-fn loaded_data_with_a_name_clashing_with_an_abbreviation_is_detected() {
-    let client = |id: u64, name: &str, abbreviation: Option<&str>| Client {
-        id: ClientId::new(id),
-        name: Name::parse(name).unwrap(),
-        abbreviation: abbreviation.map(|a| Abbreviation::parse(a).unwrap()),
-        rule: RoundingRule::default(),
-        archived_at: None,
-        created_at: ctx().now,
-    };
-    let counters = Counters {
-        next_client: 3,
-        ..Counters::default()
-    };
-    let valid = |clients: [Client; 2]| {
-        State::from_parts(
-            Catalog::from_parts(clients, [], [], Settings::default(), counters),
-            Entries::default(),
-        )
-        .check_invariants()
-        .is_ok()
-    };
-    assert!(valid([
-        client(1, "Acme", Some("ACME")),
-        client(2, "Beta", Some("B"))
-    ]));
-    assert!(valid([
-        client(1, "Acme", Some("B")),
-        client(2, "Beta", None)
-    ]));
-    assert!(!valid([
-        client(1, "Acme", Some("beta")),
-        client(2, "Beta", None)
-    ]));
-    assert!(!valid([
-        client(1, "Acme", Some("X")),
-        client(2, "Beta", Some("x"))
-    ]));
-}
-
-#[test]
 fn archived_siblings_count_for_names_and_abbreviations() {
     // R1, R24, OQ-7: an archived item keeps its name and abbreviation.
-    let project =
-        |id: u64, name: &str, abbreviation: Option<&str>, archived: bool| tt_core::Project {
-            id: ProjectId::new(id),
-            client: ClientId::new(1),
-            name: Name::parse(name).unwrap(),
-            abbreviation: abbreviation.map(|a| Abbreviation::parse(a).unwrap()),
-            archived_at: archived.then(|| ctx().now),
-            created_at: ctx().now,
-        };
-    let client = Client {
-        id: ClientId::new(1),
-        name: Name::parse("Acme").unwrap(),
-        abbreviation: None,
-        rule: RoundingRule::default(),
-        archived_at: None,
-        created_at: ctx().now,
-    };
-    let counters = Counters {
-        next_client: 2,
-        next_project: 3,
-        ..Counters::default()
-    };
-    let state = State::from_parts(
-        Catalog::from_parts(
-            [client],
-            [
-                project(1, "Old web", Some("OW"), true),
-                project(2, "Mobile", None, false),
-            ],
-            [],
-            Settings::default(),
-            counters,
-        ),
-        Entries::default(),
+    // Acme (1) with Old web (1, "OW", archived) and Mobile (2).
+    let world = run(
+        World::empty(),
+        &ctx(),
+        [
+            create_client("Acme"),
+            Command::CreateProject {
+                client: ClientId::new(1),
+                name: "Old web".into(),
+                abbreviation: abbr("OW"),
+            },
+            create_project(1, "Mobile"),
+            Command::ArchiveProject {
+                id: ProjectId::new(1),
+            },
+        ],
     );
-    state.check_invariants().unwrap();
     let archived = ItemRef::Project(ProjectId::new(1));
     assert_eq!(
-        when(&state, &ctx(), create_project(1, "ow")).unwrap_err(),
+        when(&world, &ctx(), create_project(1, "ow")).unwrap_err(),
         DomainError::DuplicateName { existing: archived }
     );
     assert_eq!(
-        when(&state, &ctx(), update_project(2, "Mobile", abbr("old web"))).unwrap_err(),
+        when(&world, &ctx(), update_project(2, "Mobile", abbr("old web"))).unwrap_err(),
         DomainError::DuplicateAbbreviation { existing: archived }
     );
 }
@@ -682,45 +595,35 @@ const WEB: ProjectId = ProjectId::new(1);
 
 #[test]
 fn archive_and_unarchive_a_project() {
-    let (events, state) = when(
-        &acme_and_beta(),
-        &ctx(),
-        Command::ArchiveProject { id: WEB },
-    )
-    .unwrap();
+    let (changes, snapshot, world) = step(acme_and_beta(), Command::ArchiveProject { id: WEB });
+    assert_eq!(changes, Changes::CATALOG);
     assert_eq!(
-        events,
-        [Event::ProjectArchived {
-            id: WEB,
-            at: ctx().now
-        }]
-    );
-    assert_eq!(
-        state.catalog().project(WEB).unwrap().archived_at,
+        snapshot.catalog().project(WEB).unwrap().archived_at,
         Some(ctx().now)
     );
-    assert!(!state.catalog().is_project_active(WEB));
-    assert!(!state.catalog().is_task_active(TaskId::new(1)));
+    assert!(!snapshot.catalog().is_project_active(WEB));
+    assert!(!snapshot.catalog().is_task_active(TaskId::new(1)));
 
     // Archiving again changes nothing.
     assert_eq!(
-        when(&state, &ctx(), Command::ArchiveProject { id: WEB })
+        when(&world, &ctx(), Command::ArchiveProject { id: WEB })
             .unwrap()
             .0,
-        []
+        Changes::default()
     );
 
-    let (events, state) = when(&state, &ctx(), Command::UnarchiveProject { id: WEB }).unwrap();
-    assert_eq!(events, [Event::ProjectUnarchived { id: WEB }]);
-    assert!(state.catalog().is_project_active(WEB));
-    assert!(state.catalog().is_task_active(TaskId::new(1)));
+    let (changes, snapshot, world) = step(world, Command::UnarchiveProject { id: WEB });
+    assert_eq!(changes, Changes::CATALOG);
+    assert_eq!(snapshot.catalog().project(WEB).unwrap().archived_at, None);
+    assert!(snapshot.catalog().is_project_active(WEB));
+    assert!(snapshot.catalog().is_task_active(TaskId::new(1)));
 
     // Unarchiving an active project changes nothing.
     assert_eq!(
-        when(&state, &ctx(), Command::UnarchiveProject { id: WEB })
+        when(&world, &ctx(), Command::UnarchiveProject { id: WEB })
             .unwrap()
             .0,
-        []
+        Changes::default()
     );
 }
 
@@ -767,13 +670,13 @@ fn the_running_project_can_not_be_archived() {
 
 #[test]
 fn an_archived_project_gets_no_new_tasks_but_can_be_renamed() {
-    let state = run(
+    let world = run(
         acme_and_beta(),
         &ctx(),
         [Command::ArchiveProject { id: WEB }],
     );
     assert_eq!(
-        when(&state, &ctx(), create_task(1, "Docs")).unwrap_err(),
+        when(&world, &ctx(), create_task(1, "Docs")).unwrap_err(),
         DomainError::Archived {
             item: ItemRef::Project(WEB)
         }
@@ -783,27 +686,27 @@ fn an_archived_project_gets_no_new_tasks_but_can_be_renamed() {
         name: "Old web".into(),
         abbreviation: None,
     };
-    assert!(when(&state, &ctx(), rename).is_ok());
+    assert!(when(&world, &ctx(), rename).is_ok());
 }
 
 #[test]
 fn an_archived_project_keeps_its_name_and_unarchives_as_it_was() {
     // OQ-7: the name stays taken while archived, so unarchiving can't clash.
-    let state = run(
+    let world = run(
         acme_and_beta(),
         &ctx(),
         [Command::ArchiveProject { id: WEB }],
     );
     assert_eq!(
-        when(&state, &ctx(), create_project(1, "web")).unwrap_err(),
+        when(&world, &ctx(), create_project(1, "web")).unwrap_err(),
         DomainError::DuplicateName {
             existing: ItemRef::Project(WEB)
         }
     );
-    let (_, after) = when(&state, &ctx(), Command::UnarchiveProject { id: WEB }).unwrap();
+    let (_, after) = when(&world, &ctx(), Command::UnarchiveProject { id: WEB }).unwrap();
     assert_eq!(
         after.catalog().project(WEB),
-        acme_and_beta().catalog().project(WEB)
+        acme_and_beta().snapshot().catalog().project(WEB)
     );
 }
 
@@ -813,50 +716,40 @@ const ACME: ClientId = ClientId::new(1);
 
 #[test]
 fn archive_and_unarchive_a_client() {
-    let (events, state) = when(
-        &acme_and_beta(),
-        &ctx(),
-        Command::ArchiveClient { id: ACME },
-    )
-    .unwrap();
+    let (changes, snapshot, world) = step(acme_and_beta(), Command::ArchiveClient { id: ACME });
+    assert_eq!(changes, Changes::CATALOG);
     assert_eq!(
-        events,
-        [Event::ClientArchived {
-            id: ACME,
-            at: ctx().now
-        }]
-    );
-    assert_eq!(
-        state.catalog().client(ACME).unwrap().archived_at,
+        snapshot.catalog().client(ACME).unwrap().archived_at,
         Some(ctx().now)
     );
     // Its projects and tasks are inactive through the client; the other client's aren't.
-    assert!(!state.catalog().is_client_active(ACME));
-    assert!(!state.catalog().is_project_active(WEB));
-    assert!(!state.catalog().is_task_active(TaskId::new(1)));
-    assert!(state.catalog().is_project_active(ProjectId::new(2)));
+    assert!(!snapshot.catalog().is_client_active(ACME));
+    assert!(!snapshot.catalog().is_project_active(WEB));
+    assert!(!snapshot.catalog().is_task_active(TaskId::new(1)));
+    assert!(snapshot.catalog().is_project_active(ProjectId::new(2)));
     // The project's own flag is untouched.
-    assert_eq!(state.catalog().project(WEB).unwrap().archived_at, None);
+    assert_eq!(snapshot.catalog().project(WEB).unwrap().archived_at, None);
 
     // Archiving again changes nothing.
     assert_eq!(
-        when(&state, &ctx(), Command::ArchiveClient { id: ACME })
+        when(&world, &ctx(), Command::ArchiveClient { id: ACME })
             .unwrap()
             .0,
-        []
+        Changes::default()
     );
 
-    let (events, state) = when(&state, &ctx(), Command::UnarchiveClient { id: ACME }).unwrap();
-    assert_eq!(events, [Event::ClientUnarchived { id: ACME }]);
-    assert!(state.catalog().is_project_active(WEB));
-    assert!(state.catalog().is_task_active(TaskId::new(1)));
+    let (changes, snapshot, world) = step(world, Command::UnarchiveClient { id: ACME });
+    assert_eq!(changes, Changes::CATALOG);
+    assert_eq!(snapshot.catalog().client(ACME).unwrap().archived_at, None);
+    assert!(snapshot.catalog().is_project_active(WEB));
+    assert!(snapshot.catalog().is_task_active(TaskId::new(1)));
 
     // Unarchiving an active client changes nothing.
     assert_eq!(
-        when(&state, &ctx(), Command::UnarchiveClient { id: ACME })
+        when(&world, &ctx(), Command::UnarchiveClient { id: ACME })
             .unwrap()
             .0,
-        []
+        Changes::default()
     );
 }
 
@@ -904,7 +797,7 @@ fn a_client_can_not_be_archived_while_the_timer_runs_on_its_project() {
 #[test]
 fn unarchiving_a_client_keeps_its_separately_archived_projects_archived() {
     // R2g: the client's archive state and the projects' own are independent.
-    let state = run(
+    let snapshot = run(
         acme_and_beta(),
         &ctx(),
         [
@@ -915,11 +808,12 @@ fn unarchiving_a_client_keeps_its_separately_archived_projects_archived() {
             Command::ArchiveClient { id: ACME },
             Command::UnarchiveClient { id: ACME },
         ],
-    );
-    assert!(state.catalog().is_project_active(WEB));
-    assert!(!state.catalog().is_project_active(ProjectId::new(3)));
+    )
+    .snapshot();
+    assert!(snapshot.catalog().is_project_active(WEB));
+    assert!(!snapshot.catalog().is_project_active(ProjectId::new(3)));
     assert_eq!(
-        state
+        snapshot
             .catalog()
             .project(ProjectId::new(3))
             .unwrap()
@@ -931,7 +825,7 @@ fn unarchiving_a_client_keeps_its_separately_archived_projects_archived() {
 #[test]
 fn an_archived_client_gets_no_new_projects_or_tasks_but_can_be_edited() {
     // R2h.
-    let state = run(
+    let world = run(
         acme_and_beta(),
         &ctx(),
         [Command::ArchiveClient { id: ACME }],
@@ -940,11 +834,11 @@ fn an_archived_client_gets_no_new_projects_or_tasks_but_can_be_edited() {
         item: ItemRef::Client(ACME),
     };
     assert_eq!(
-        when(&state, &ctx(), create_project(1, "Portal")).unwrap_err(),
+        when(&world, &ctx(), create_project(1, "Portal")).unwrap_err(),
         archived
     );
     assert_eq!(
-        when(&state, &ctx(), create_task(1, "Docs")).unwrap_err(),
+        when(&world, &ctx(), create_task(1, "Docs")).unwrap_err(),
         archived
     );
     let edit = Command::UpdateClient {
@@ -953,23 +847,23 @@ fn an_archived_client_gets_no_new_projects_or_tasks_but_can_be_edited() {
         abbreviation: Some("AO".into()),
         rule: RoundingRule::default(),
     };
-    assert!(when(&state, &ctx(), edit).is_ok());
+    assert!(when(&world, &ctx(), edit).is_ok());
 }
 
 #[test]
 fn an_archived_client_keeps_its_name_and_unarchives_as_it_was() {
     // OQ-7: the name stays taken while archived, so unarchiving can't clash.
-    let state = run(
+    let world = run(
         acme_and_beta(),
         &ctx(),
         [Command::ArchiveClient { id: ACME }],
     );
     assert_eq!(
-        when(&state, &ctx(), create_client("ACME")).unwrap_err(),
+        when(&world, &ctx(), create_client("ACME")).unwrap_err(),
         DomainError::DuplicateName {
             existing: ItemRef::Client(ACME)
         }
     );
-    let (_, after) = when(&state, &ctx(), Command::UnarchiveClient { id: ACME }).unwrap();
-    assert_eq!(after.catalog(), acme_and_beta().catalog());
+    let (_, after) = when(&world, &ctx(), Command::UnarchiveClient { id: ACME }).unwrap();
+    assert_eq!(after.catalog(), acme_and_beta().snapshot().catalog());
 }

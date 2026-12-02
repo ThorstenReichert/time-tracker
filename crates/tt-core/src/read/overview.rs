@@ -61,7 +61,7 @@ pub struct Overview {
 }
 
 /// The overview for `date`. `entries` are the entries that start on that day (callers pass
-/// `Entries::started_between(day_bounds(date))`); others are ignored. A running entry counts
+/// the store's `started_between(day_bounds(date))`); others are ignored. A running entry counts
 /// up to `now` and is marked (R14).
 pub fn daily_overview(
     catalog: &Catalog,

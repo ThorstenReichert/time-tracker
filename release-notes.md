@@ -1,5 +1,29 @@
 # Release notes
 
+## 0.9.0 (unreleased)
+
+A simpler core, from [changes/2026-12-02-simplify-core](changes/2026-12-02-simplify-core/plan.md).
+An internal change: the app looks and behaves as 0.8.0 (R27).
+
+- **Source and installer:** recorded here when the release is tagged.
+- **Database:** no migration. 0.9.0 opens a 0.8.0 database file and continues its IDs, and
+  0.8.0 opens a 0.9.0 one (R33).
+
+### What's in it
+- The Decider (decide → events → evolve over a copy of all data in memory) is gone. Each
+  command is one service in tt-app that reads what its rule needs from SQLite, checks it with
+  the pure rules in tt-core and writes, all in one transaction (R27–R29). The database is the
+  only copy of the data (R28), so the app no longer loads every entry at startup.
+- The startup check reads the entries one at a time instead of loading them all (R32). Data
+  written behind the app's back (for example a name that clashes with another client's
+  abbreviation) is still caught and makes the app read-only, as before.
+- tt-cli: write commands print `{"changed": [...]}` (which of entries, catalog and settings
+  changed) instead of the events; `state` prints the catalog and the entries (R34).
+
+### Rollback
+- **App:** uninstall it in Settings → Apps, then install the 0.8.0 installer (or build tag
+  `v0.8.0`). The data stays readable: 0.9.0 changes nothing in the database's format.
+
 ## 0.8.0 (2026-11-30)
 
 Task totals, from [changes/2026-11-30-task-totals](changes/2026-11-30-task-totals/plan.md).

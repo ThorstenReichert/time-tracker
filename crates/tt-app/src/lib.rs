@@ -1,10 +1,13 @@
-//! The imperative shell around the core: owns `State` and the store behind one lock,
-//! executes `Command`s and publishes `Event`s. Shared by every driver. No business rules
-//! here: tt-app only sequences decide, evolve, the database and the subscribers. The driver
-//! builds `Ctx`; tt-app never reads the clock or the time zone.
+//! The imperative shell: owns the store behind one lock, executes `Command`s through the
+//! services and tells the subscribers what changed. Shared by every driver. The business
+//! rules are the pure helpers in `tt_core::rules`; the services here only read, call them and
+//! write, all in one transaction per command (spec R29). The driver builds `Ctx`; tt-app
+//! never reads the clock or the time zone.
 
+mod check;
 mod error;
 mod paths;
+mod service;
 mod startup;
 
 use std::path::PathBuf;
@@ -14,13 +17,12 @@ use jiff::civil;
 use tt_core::read::{
     self, ArchivedClient, ComboRow, EntryRow, NameCheck, Overview, TaskMatches, TaskTotalsClient,
 };
-use tt_core::{
-    Catalog, ClientId, Command, Ctx, EntryId, Event, ProjectId, State, decide, evolve_all,
-};
-use tt_store::{MIGRATIONS, Migration, Store};
+use tt_core::{Catalog, ClientId, Command, Ctx, Entry, EntryId, ProjectId, Snapshot};
+use tt_store::{Db, DbLock, MIGRATIONS, Migration, Store, StoreError};
 
 pub use error::AppError;
 pub use paths::{app_data_dir, default_backup_dir, live_db_path};
+pub use service::Changes;
 
 /// Where and how to open the database.
 #[derive(Debug, Clone)]
@@ -52,14 +54,10 @@ pub struct AppStatus {
     pub warnings: Vec<String>,
 }
 
-type Subscriber = Box<dyn Fn(&[Event]) + Send + Sync>;
+type Subscriber = Box<dyn Fn(&Changes) + Send + Sync>;
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there is one Inner per app, behind a Mutex"
-)]
 enum Inner {
-    Ready { state: State, store: Store },
+    Ready { store: Store },
     Broken { reason: String },
 }
 
@@ -67,60 +65,68 @@ pub struct App {
     inner: Mutex<Inner>,
     warnings: Vec<String>,
     subscribers: Mutex<Vec<Subscriber>>,
-    // Held for the lifetime of the app: one process per database file.
-    _lock: tt_store::DbLock,
+    // Held for the lifetime of the app: one process per database file. `None` only for an
+    // in-memory database.
+    _lock: Option<DbLock>,
 }
 
 impl App {
     /// Runs the startup sequence (spec §2): lock → backup if the database exists →
-    /// migrations → load State and check its invariants. Only a lock held by another
-    /// process is an error; any later failure gives an app that is [`AppStatus::broken`].
+    /// migrations → check the stored data's invariants. Only a lock held by another process
+    /// is an error; any later failure gives an app that is [`AppStatus::broken`].
     pub fn open(config: AppConfig, ctx: &Ctx) -> Result<App, AppError> {
         startup::open(config, ctx)
     }
 
-    /// Executes a command through the single write path: decide → evolve a copy into a
-    /// candidate → apply the events in one transaction → swap in the candidate → publish.
-    /// On a store error the candidate is discarded and State is reloaded from the database
-    /// (it is the authority); if that fails too, the app stops accepting writes.
-    pub fn execute(&self, ctx: &Ctx, cmd: Command) -> Result<Vec<Event>, AppError> {
-        let mut inner = self.lock();
-        let Inner::Ready { state, store } = &mut *inner else {
-            return Err(self.broken_error(&inner));
-        };
-        let events = decide(state, ctx, &cmd)?;
-        if events.is_empty() {
-            return Ok(events);
-        }
-        // evolve checks the invariants after every event in debug builds and tests; a bug
-        // panics here, before anything is written (crash-only, plan.md "Panics").
-        let candidate = evolve_all(state.clone(), &events);
-        if let Err(write_error) = store.apply(&events) {
-            match store
-                .load()
-                .map_err(|e| e.to_string())
-                .and_then(|s| s.check_invariants().map(|()| s).map_err(|v| v.to_string()))
-            {
-                Ok(reloaded) => *state = reloaded,
-                Err(reason) => {
-                    *inner = Inner::Broken {
-                        reason: format!("reload after a failed save failed: {reason}"),
-                    }
-                }
-            }
-            return Err(AppError::Store(write_error));
-        }
-        *state = candidate;
-        for subscriber in self.subscribers.lock().expect("subscribers lock").iter() {
-            subscriber(&events);
-        }
-        Ok(events)
+    /// An app on a fresh in-memory database, for tests: no file, no lock, no backup.
+    #[cfg(feature = "test-support")]
+    pub fn open_in_memory() -> Result<App, AppError> {
+        let store = Store::open_in_memory(MIGRATIONS)?;
+        Ok(App::new(Inner::Ready { store }, Vec::new(), None))
     }
 
-    /// Registers a callback for the events of every successful command. It is called under
+    fn new(inner: Inner, warnings: Vec<String>, lock: Option<DbLock>) -> App {
+        App {
+            inner: Mutex::new(inner),
+            warnings,
+            subscribers: Mutex::new(Vec::new()),
+            _lock: lock,
+        }
+    }
+
+    /// Executes a command through its service, in one write transaction (R29): all of it is
+    /// written, or nothing. Then, in debug builds and tests, the stored data is checked
+    /// against the invariants (R32); a failure is a bug and panics. Then the subscribers
+    /// learn what changed, unless nothing did.
+    pub fn execute(&self, ctx: &Ctx, cmd: Command) -> Result<Changes, AppError> {
+        let mut inner = self.lock();
+        let Inner::Ready { store } = &mut *inner else {
+            return Err(self.broken_error(&inner));
+        };
+        let changes = store.write(|db| service::run(db, ctx, &cmd))?;
+        if cfg!(debug_assertions) {
+            match store.read(check::check_stored) {
+                Ok(()) => {}
+                Err(check::CheckError::Invalid(v)) => {
+                    panic!("the stored data after {cmd:?} fails the check: {v}")
+                }
+                Err(check::CheckError::Store(e)) => {
+                    panic!("the stored data after {cmd:?} could not be checked: {e}")
+                }
+            }
+        }
+        if !changes.is_empty() {
+            for subscriber in self.subscribers.lock().expect("subscribers lock").iter() {
+                subscriber(&changes);
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Registers a callback for what every successful command changed. It is called under
     /// the app lock, in command order, so it must be quick (e.g. send on a channel) and must
     /// not call back into the app.
-    pub fn subscribe(&self, subscriber: impl Fn(&[Event]) + Send + Sync + 'static) {
+    pub fn subscribe(&self, subscriber: impl Fn(&Changes) + Send + Sync + 'static) {
         self.subscribers
             .lock()
             .expect("subscribers lock")
@@ -138,65 +144,77 @@ impl App {
         }
     }
 
-    // Reads take the same lock, so they never see a half-applied command.
+    // Reads take the same lock and run in one read transaction, so they never see a
+    // half-applied command.
 
     pub fn catalog(&self) -> Result<Catalog, AppError> {
-        self.read(|state| state.catalog().clone())
+        self.read(|db| db.catalog())
     }
 
-    /// The whole state (tests and the tt-cli `state` command).
-    pub fn snapshot(&self) -> Result<State, AppError> {
-        self.read(State::clone)
+    /// Everything stored (tests and the tt-cli `state` command).
+    pub fn snapshot(&self) -> Result<Snapshot, AppError> {
+        self.read(|db| {
+            Ok(Snapshot {
+                catalog: db.catalog()?,
+                entries: db.all_entries()?,
+            })
+        })
     }
 
     /// The running entry with its names; its duration counts up to `ctx.now`.
     pub fn running(&self, ctx: &Ctx) -> Result<Option<EntryRow>, AppError> {
-        self.read(|state| {
-            state
-                .entries()
-                .running()
-                .and_then(|e| read::entry_row(state.catalog(), e, ctx.now))
+        self.read(|db| match db.running()? {
+            Some(e) => Ok(read::entry_row(&db.catalog()?, &e, ctx.now)),
+            None => Ok(None),
         })
     }
 
     /// One entry with its names, e.g. the one an overlap error names.
     pub fn entry(&self, ctx: &Ctx, id: EntryId) -> Result<Option<EntryRow>, AppError> {
-        self.read(|state| {
-            state
-                .entries()
-                .get(id)
-                .and_then(|e| read::entry_row(state.catalog(), e, ctx.now))
+        self.read(|db| match db.entry(id)? {
+            Some(e) => Ok(read::entry_row(&db.catalog()?, &e, ctx.now)),
+            None => Ok(None),
         })
     }
 
     pub fn daily_overview(&self, ctx: &Ctx, date: civil::Date) -> Result<Overview, AppError> {
         let (from, to) = read::day_bounds(date, &ctx.tz)?;
-        self.read(|state| {
-            let entries = state.entries().started_between(from, to);
-            read::daily_overview(state.catalog(), &entries, ctx.now, &ctx.tz, date)
+        self.read(|db| {
+            let entries = db.started_between(from, to)?;
+            let entries: Vec<&Entry> = entries.iter().collect();
+            let catalog = db.catalog()?;
+            Ok(read::daily_overview(
+                &catalog, &entries, ctx.now, &ctx.tz, date,
+            ))
         })
     }
 
     pub fn day_entries(&self, ctx: &Ctx, date: civil::Date) -> Result<Vec<EntryRow>, AppError> {
         let (from, to) = read::day_bounds(date, &ctx.tz)?;
-        self.read(|state| {
-            let entries = state.entries().started_between(from, to);
-            read::day_entries(state.catalog(), &entries, ctx.now, &ctx.tz, date)
+        self.read(|db| {
+            let entries = db.started_between(from, to)?;
+            let entries: Vec<&Entry> = entries.iter().collect();
+            let catalog = db.catalog()?;
+            Ok(read::day_entries(
+                &catalog, &entries, ctx.now, &ctx.tz, date,
+            ))
         })
     }
 
     pub fn recents(&self) -> Result<Vec<ComboRow>, AppError> {
-        self.read(|state| {
-            let n = state.catalog().settings().recents_n as usize;
-            read::recents(state.catalog(), state.entries(), n)
+        self.read(|db| {
+            let catalog = db.catalog()?;
+            let n = catalog.settings().recents_n as usize;
+            Ok(read::recents(&catalog, &db.recent_combos()?, n))
         })
     }
 
     pub fn quick_switch(&self, query: &str) -> Result<Vec<ComboRow>, AppError> {
-        self.read(|state| {
+        self.read(|db| {
+            let catalog = db.catalog()?;
             let recents =
-                read::recent_combos(state.catalog(), state.entries(), read::QUICK_SWITCH_RECENCY);
-            read::quick_switch(state.catalog(), &recents, query)
+                read::recent_combos(&catalog, &db.recent_combos()?, read::QUICK_SWITCH_RECENCY);
+            Ok(read::quick_switch(&catalog, &recents, query))
         })
     }
 
@@ -207,7 +225,15 @@ impl App {
         name: &str,
         abbreviation: Option<&str>,
     ) -> Result<NameCheck<ProjectId>, AppError> {
-        self.read(|state| read::project_name_check(state.catalog(), client, name, abbreviation))
+        self.read(|db| {
+            let catalog = db.catalog()?;
+            Ok(read::project_name_check(
+                &catalog,
+                client,
+                name,
+                abbreviation,
+            ))
+        })
     }
 
     /// The New client dialog's check while typing (R2i).
@@ -216,28 +242,40 @@ impl App {
         name: &str,
         abbreviation: Option<&str>,
     ) -> Result<NameCheck<ClientId>, AppError> {
-        self.read(|state| read::client_name_check(state.catalog(), name, abbreviation))
+        self.read(|db| Ok(read::client_name_check(&db.catalog()?, name, abbreviation)))
     }
 
     /// The Archive view: archived clients and archived projects by client, with the projects'
     /// active periods (R2e, R2j).
     pub fn archive_view(&self, ctx: &Ctx) -> Result<Vec<ArchivedClient>, AppError> {
-        self.read(|state| read::archive_view(state.catalog(), state.entries(), &ctx.tz))
+        self.read(|db| {
+            let catalog = db.catalog()?;
+            Ok(read::archive_view(&catalog, &db.start_spans()?, &ctx.tz))
+        })
     }
 
     /// All-time totals per active task (R26). A running entry counts up to `ctx.now`.
     pub fn task_totals(&self, ctx: &Ctx) -> Result<Vec<TaskTotalsClient>, AppError> {
-        self.read(|state| read::task_totals(state.catalog(), state.entries(), ctx.now))
+        self.read(|db| {
+            let catalog = db.catalog()?;
+            let running_task = db.running()?.and_then(|e| e.task);
+            Ok(read::task_totals(
+                &catalog,
+                &db.task_totals(ctx.now)?,
+                running_task,
+            ))
+        })
     }
 
     pub fn task_matches(&self, project: ProjectId, text: &str) -> Result<TaskMatches, AppError> {
-        self.read(|state| read::task_matches(state.catalog(), project, text))
+        self.read(|db| Ok(read::task_matches(&db.catalog()?, project, text)))
     }
 
-    fn read<T>(&self, f: impl FnOnce(&State) -> T) -> Result<T, AppError> {
+    /// Runs `f` on a read transaction; a database error is an [`AppError::Read`].
+    fn read<T>(&self, f: impl FnOnce(&Db<'_>) -> Result<T, StoreError>) -> Result<T, AppError> {
         let inner = self.lock();
         match &*inner {
-            Inner::Ready { state, .. } => Ok(f(state)),
+            Inner::Ready { store } => store.read(f).map_err(AppError::Read),
             Inner::Broken { .. } => Err(self.broken_error(&inner)),
         }
     }

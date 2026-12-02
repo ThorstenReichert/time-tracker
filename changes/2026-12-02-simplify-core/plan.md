@@ -287,4 +287,72 @@ once.
 | AC-20 | 4 |
 
 ## Deviations
-None yet.
+- Step 2: the five hand-built invariant tests stay in their files until step 5, where the
+  `State` they build goes away; they then move to `tt-core/tests/invariants.rs`. Step 2 adds
+  that file with one test per `EntryCheck` branch and the catalog counter check.
+- Step 2: `EntryCheck` has no `finish()`. Every violation, including "more than one running
+  entry", is found at the entry that causes it, so there is nothing left to check at the end.
+- Step 2: `read::task_totals(catalog, &totals, running_task)` takes no `now`. The totals come
+  in already computed up to `now` (`Db::task_totals(now)`), so the read model doesn't need it.
+- Step 3: `App::open_in_memory()` takes no `Ctx` (no backup, nothing depends on the time).
+  Next to `execute_v2` there is a test-support `snapshot_v2()` that reads the `Snapshot` from
+  the database; step 4 makes it `snapshot()`. `execute_v2` reloads `State` after each write so
+  the old reads stay current until step 4.
+- Step 3: the ported tests run on a `World` (`tests/world/mod.rs`): the commands that built
+  it, replayed into a fresh in-memory app for each `when`, so one world can be tried with
+  several commands as a `State` could. Errors come back as the `DomainError` inside
+  `AppError::Domain`. The three tests that only hand-build an invalid `State`
+  (`loaded_data_that_breaks_an_invariant_is_detected`,
+  `loaded_data_with_a_name_clashing_with_an_abbreviation_is_detected`,
+  `a_running_entry_on_an_archived_project_breaks_the_invariants`) aren't ported; they move to
+  `tt-core/tests/invariants.rs` in step 5. Counter assertions became "the next create gets
+  this ID". The `check_invariants()` line after the serde round trip has no counterpart:
+  `execute_v2` checks the stored data after every command.
+- Step 4: `tt-app/tests/reload_equality.rs` goes in step 4, not step 5. It compared the
+  in-memory `State` with a reload from disk, and from step 4 on there is no in-memory copy
+  to compare. `load_bench.rs` stays until step 5 (it still builds its data with `apply`).
+- Step 4: `ui/src/bindings.ts` changes by one comment. The doc comment of
+  `ErrorKind::Store` said "the app reloaded its data from the database", which is no longer
+  true; it now says "The database failed; nothing was changed." No type changes, and no UI
+  code changes.
+- Step 4: in `write_path.rs`, the tests that reopen the database keep their names
+  (`…_survives_a_reload_…`, `task_totals_are_the_same_after_a_reload`): they reopen the
+  file, which is still worth testing. Only their `snapshot == load` lines are gone.
+- Step 5: of the 106 test names in the old `decide_catalog.rs`, `decide_tracking.rs`,
+  `read_models.rs` and `model.rs`, 105 exist again: in tt-app's `rules_catalog.rs` (32),
+  `rules_tracking.rs` (27), `read_models.rs` (38) and `model.rs` (3 of 4 plus the new
+  determinism test), and in tt-core's `invariants.rs` (the 3 hand-built invariant tests) and
+  `read_models.rs` (`day_bounds_follow_dst` and `archived_items_are_not_offered`, which need
+  no stored data: the latter's catalog has an archived task, which no command writes).
+  `start_span_counts_the_running_entry` has no port: no public read shows the start span of
+  a running project (it can't be archived, so the archive view never lists it). The store
+  query behind it is tested with a running entry in `tt-store/tests/db.rs`.
+- Step 5: the ported `start_span_follows_adds_edits_moves_and_deletes` reads the span through
+  the archive view, so it compares local days instead of instants. Every start in that test
+  is on a different day, so it checks the same steps. Recents with an explicit `n` now set
+  `recents_n` first, because `App::recents` reads it from the settings.
+- Step 5: tt-store's `schema.rs` keeps its tests on `Db` writes. Two are renamed because
+  their old names spoke of events: `an_empty_database_loads_as_the_empty_state` →
+  `an_empty_database_reads_as_empty`, `a_failing_event_rolls_back_the_whole_batch` →
+  `a_failing_write_rolls_back_the_whole_transaction`, and
+  `a_switch_applies_in_order_stop_then_start` → `a_switch_writes_in_order_stop_then_start`.
+  `roundtrip.rs` drops its proptest, as planned; tt-app's model test covers random sessions.
+- Step 5 (AC-17): tt-app's `model.rs` runs in about 9 s in a debug build; the tt-core version
+  it replaces took about 4 s. `cases` stays at 256.
+- Step 5, measured against `master` (the intent's "less code"): code lines without comments
+  and blank lines in tt-core + tt-store + tt-app went from 4126 to 4104 (tt-core 3144 → 2502,
+  tt-store 685 → 859, tt-app 297 → 743). So the line count is about even. What shrank is
+  the number of places a change touches: a command is now one service plus its rule helper,
+  with no `Event` variant, `evolve` arm or `apply` arm, and no second copy of the data to
+  keep equal.
+- Steps 3–4, files: the services live in `crates/tt-app/src/service.rs` (dispatch) with
+  `service/catalog.rs` and `service/tracking.rs`, not in `service/mod.rs`. The streamed check
+  over the stored data (`check_catalog` + `EntryCheck` fed by `for_each_entry_by_start`)
+  is its own module, `crates/tt-app/src/check.rs`, shared by startup and the debug check
+  in `execute`. Neither file was in the Files table.
+- Step 7 (stage 5 review), fixes on the branch: the `Db::first_overlap` test now gives the
+  later ID the earlier start, so it fails if the query stops ordering by start; a startup test
+  covers an unreadable value in the middle of the entries (R32, `loading: …`); the debug check
+  in `execute` panics with "could not be checked" for a store error and "fails the check"
+  for a violation; `AppError::Read` shows as "Reading failed: …"; `bridge.rs` has a unit test
+  for which `Changes` touch the timer; the tt-cli switch scenario pins 10:22.

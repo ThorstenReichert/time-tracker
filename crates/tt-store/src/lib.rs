@@ -1,20 +1,21 @@
-//! SQLite persistence for the time tracker: migrations, loading `State`, applying `Event`s
-//! in one transaction, and backups. No business rules: the core already decided; the SQL
-//! constraints are only a backstop.
+//! SQLite persistence for the time tracker: migrations, the named queries and writes of
+//! [`Db`] inside [`Store::read`] and [`Store::write`], and backups. No business rules: the
+//! services in tt-app decide; the SQL constraints are only a backstop.
 
-mod apply;
 mod backup;
-mod load;
+mod db;
 mod lock;
 mod migrate;
 mod raw_setting;
+mod rows;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use thiserror::Error;
 
 pub use backup::{BACKUP_PREFIX, backup_file_name, prune_backups};
+pub use db::{Db, IdKind};
 pub use lock::DbLock;
 pub use migrate::{MIGRATIONS, Migration};
 pub use raw_setting::raw_setting;
@@ -39,7 +40,7 @@ pub enum StoreError {
     /// The database holds a value the core can't represent.
     #[error("unreadable data: {0}")]
     Corrupt(String),
-    /// An update or delete found no row, so the database and the in-memory state differ.
+    /// An update or delete found no row: the row went away behind the app's back.
     #[error("{0} {1} is missing in the database")]
     RowMissing(&'static str, u64),
     #[error("the database has migration {0}, which this version doesn't know")]
@@ -89,7 +90,48 @@ impl Store {
         ))
     }
 
+    /// A migrated database in memory, for tests: no file, no lock, no backup.
+    pub fn open_in_memory(migrations: &'static [Migration]) -> Result<Store, StoreError> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        let mut store = Store {
+            conn,
+            path: PathBuf::from(":memory:"),
+            migrations,
+        };
+        store.migrate()?;
+        Ok(store)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Runs `f` on a consistent view of the database: a read transaction that is rolled back
+    /// at the end, so nothing `f` does is kept.
+    pub fn read<T, E: From<StoreError>>(
+        &self,
+        f: impl FnOnce(&Db<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(StoreError::from)?;
+        f(&Db::new(&tx))
+    }
+
+    /// Runs `f` in one write transaction (R29): committed if `f` returns `Ok`, rolled back
+    /// if it returns `Err` or the commit fails, so a command writes all or nothing.
+    pub fn write<T, E: From<StoreError>>(
+        &mut self,
+        f: impl FnOnce(&Db<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(StoreError::from)?;
+        let out = f(&Db::new(&tx))?;
+        tx.commit().map_err(StoreError::from)?;
+        Ok(out)
     }
 }

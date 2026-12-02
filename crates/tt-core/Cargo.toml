@@ -1,6 +1,6 @@
 [package]
 name = "tt-core"
-description = "Pure, deterministic domain core (Decider) of the time tracker"
+description = "Pure, deterministic domain core of the time tracker: rules, invariants, read models"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

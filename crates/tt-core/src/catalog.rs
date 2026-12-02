@@ -1,12 +1,12 @@
-//! The small part of `State` that is always fully loaded (OQ-9): clients, projects, tasks,
-//! settings and the ID counters.
+//! The catalog: clients, projects, tasks and the settings, as the rules and read models get
+//! it from the database, and the ID counters the invariant check compares the IDs with.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::ItemRef;
-use crate::{Abbreviation, ClientId, EntryId, Instant, Name, ProjectId, RoundingRule, TaskId};
+use crate::{Abbreviation, ClientId, Instant, Name, ProjectId, RoundingRule, TaskId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Client {
@@ -145,8 +145,9 @@ impl Default for Settings {
     }
 }
 
-/// The next ID of each kind. IDs are never reused, even after the newest row was deleted,
-/// because the counters are stored with the rows (spec §2 "IDs").
+/// The next ID of each kind, as the database's counters hold them. IDs are never reused,
+/// even after the newest row was deleted (spec §2 "IDs", R31); the invariant check uses them
+/// to see that every ID is below its counter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counters {
     pub next_client: u64,
@@ -166,49 +167,27 @@ impl Default for Counters {
     }
 }
 
-impl Counters {
-    pub(crate) fn client(&self) -> ClientId {
-        ClientId::new(self.next_client)
-    }
-
-    pub(crate) fn project(&self) -> ProjectId {
-        ProjectId::new(self.next_project)
-    }
-
-    pub(crate) fn task(&self) -> TaskId {
-        TaskId::new(self.next_task)
-    }
-
-    pub(crate) fn entry(&self) -> EntryId {
-        EntryId::new(self.next_entry)
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Catalog {
     pub(crate) clients: BTreeMap<ClientId, Client>,
     pub(crate) projects: BTreeMap<ProjectId, Project>,
     pub(crate) tasks: BTreeMap<TaskId, Task>,
     pub(crate) settings: Settings,
-    pub(crate) counters: Counters,
 }
 
 impl Catalog {
-    /// Builds a catalog from loaded rows. It isn't validated here; the loader runs
-    /// `State::check_invariants` on the whole state.
+    /// Builds a catalog from loaded rows. It isn't validated here; see `check_catalog`.
     pub fn from_parts(
         clients: impl IntoIterator<Item = Client>,
         projects: impl IntoIterator<Item = Project>,
         tasks: impl IntoIterator<Item = Task>,
         settings: Settings,
-        counters: Counters,
     ) -> Self {
         Self {
             clients: clients.into_iter().map(|c| (c.id, c)).collect(),
             projects: projects.into_iter().map(|p| (p.id, p)).collect(),
             tasks: tasks.into_iter().map(|t| (t.id, t)).collect(),
             settings,
-            counters,
         }
     }
 
@@ -300,9 +279,5 @@ impl Catalog {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
-    }
-
-    pub fn counters(&self) -> Counters {
-        self.counters
     }
 }

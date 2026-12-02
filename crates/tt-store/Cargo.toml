@@ -1,6 +1,6 @@
 [package]
 name = "tt-store"
-description = "SQLite persistence: migrations, load State, apply Events, backup"
+description = "SQLite persistence: migrations, named queries and writes, transactions, backup"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

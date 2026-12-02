@@ -1,4 +1,4 @@
-//! Typed IDs. The core assigns them from counters in `State`, so they are never reused.
+//! Typed IDs. tt-app takes them from the database's counters, so they are never reused (R31).
 
 use std::fmt;
 

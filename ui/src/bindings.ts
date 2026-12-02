@@ -185,7 +185,7 @@ export type EntryDto = {
 export type ErrorKind = 
 /**  Rejected by a business rule; nothing changed. */
 "domain" | 
-/**  Saving failed; the app reloaded its data from the database. */
+/**  The database failed; nothing was changed. */
 "store" | 
 /**  The app accepts no changes (see the status). */
 "broken" | 

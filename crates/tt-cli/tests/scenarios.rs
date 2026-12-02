@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use assert_cmd::Command;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 struct Scenario {
@@ -91,13 +91,17 @@ fn the_worked_day_gives_the_planned_numbers() {
     catalog(&s);
     s.ok("2026-10-17T09:00", &["start", "--project", "1"]);
     let switch = s.ok("2026-10-17T10:22", &["start", "--project", "2"]);
-    let kinds: Vec<&str> = switch["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["type"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, ["EntryStopped", "EntryStarted"]);
+    assert_eq!(switch["changed"], json!(["entries"]));
+    // The switch stopped Web at 10:22 and started API at the same instant (R5).
+    let state = s.ok("2026-10-17T10:22", &["state"]);
+    let entries = state["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["project"], 1);
+    let at_10_22 = json!(1_792_225_320); // 2026-10-17T10:22 in Berlin (CEST) as Unix seconds
+    assert_eq!(entries[0]["end"], at_10_22);
+    assert_eq!(entries[1]["start"], at_10_22);
+    assert_eq!(entries[1]["project"], 2);
+    assert_eq!(entries[1]["end"], Value::Null);
     s.ok("2026-10-17T11:07", &["start", "--project", "3"]);
     s.ok("2026-10-17T11:20", &["stop"]);
 

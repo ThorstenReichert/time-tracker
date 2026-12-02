@@ -18,8 +18,8 @@ pub struct EntryRow {
 }
 
 /// The entries that start on `date`, newest first, so the running entry is on top (R10).
-/// `entries` are the day's entries (callers pass `Entries::started_between(day_bounds(date))`);
-/// others are ignored.
+/// `entries` are the day's entries (callers pass the store's
+/// `started_between(day_bounds(date))`); others are ignored.
 pub fn day_entries(
     catalog: &Catalog,
     entries: &[&Entry],

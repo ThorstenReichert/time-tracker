@@ -474,8 +474,8 @@ fn run(cli: Cli) -> Result<Value, Failure> {
         Cmd::TaskTotals => return Ok(to_json(&app.task_totals(&ctx)?)),
         Cmd::State => return Ok(to_json(&app.snapshot()?)),
     };
-    let events = app.execute(&ctx, command)?;
-    Ok(json!({ "events": events }))
+    let changes = app.execute(&ctx, command)?;
+    Ok(json!({ "changed": changes.names() }))
 }
 
 fn to_json(value: &impl serde::Serialize) -> Value {

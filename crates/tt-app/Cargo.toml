@@ -1,12 +1,16 @@
 [package]
 name = "tt-app"
-description = "The single write path: State + Store behind one lock"
+description = "The single write path: one service per command, one transaction, behind one lock"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+# Test helpers: an app on an in-memory database. Never enabled by a driver.
+test-support = []
 
 [dependencies]
 tt-core.workspace = true
@@ -15,12 +19,13 @@ jiff.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# The crate itself with test-support, so integration tests can use `App::open_in_memory`.
+tt-app = { path = ".", features = ["test-support"] }
 tt-core = { workspace = true, features = ["test-support"] }
 proptest = "1.12"
 tempfile = "3"
 serde_json.workspace = true
 rusqlite = { version = "0.40", features = ["bundled"] }
-memory-stats = "1.2"
 
 [lints]
 workspace = true

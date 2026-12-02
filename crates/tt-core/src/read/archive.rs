@@ -2,12 +2,13 @@
 //! project with its active period.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use jiff::{civil, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::read::local_date;
-use crate::{Catalog, ClientId, Entries, Project, ProjectId};
+use crate::{Catalog, ClientId, Instant, Project, ProjectId};
 
 /// A client of the Archive view with its projects, in the R2e order. An archived client lists
 /// all its projects; an active one only its archived projects (R2j).
@@ -40,8 +41,13 @@ pub struct ActivePeriod {
 /// archived or have an archived project. An archived client brings all its projects, an active
 /// one its archived projects. Within a client: projects without entries first, then the first day
 /// newest first, then the last day newest first, then the name, then the ID. Names compare
-/// case-insensitively. Reaches the entries only through `Entries::start_span` (OQ-9).
-pub fn archive_view(catalog: &Catalog, entries: &Entries, tz: &TimeZone) -> Vec<ArchivedClient> {
+/// case-insensitively. `start_spans` holds the first and the last start of each project's
+/// entries; a project without entries is missing from it.
+pub fn archive_view(
+    catalog: &Catalog,
+    start_spans: &BTreeMap<ProjectId, (Instant, Instant)>,
+    tz: &TimeZone,
+) -> Vec<ArchivedClient> {
     let mut clients: Vec<_> = catalog
         .clients()
         .filter_map(|client| {
@@ -49,7 +55,7 @@ pub fn archive_view(catalog: &Catalog, entries: &Entries, tz: &TimeZone) -> Vec<
             let mut projects: Vec<(&Project, Option<ActivePeriod>)> = catalog
                 .projects_of(client.id)
                 .filter(|p| archived || p.archived_at.is_some())
-                .map(|p| (p, period(entries, tz, p.id)))
+                .map(|p| (p, period(start_spans, tz, p.id)))
                 .collect();
             if !archived && projects.is_empty() {
                 return None;
@@ -85,10 +91,14 @@ pub fn archive_view(catalog: &Catalog, entries: &Entries, tz: &TimeZone) -> Vec<
     clients.into_iter().map(|(_, archived)| archived).collect()
 }
 
-fn period(entries: &Entries, tz: &TimeZone, project: ProjectId) -> Option<ActivePeriod> {
-    entries
-        .start_span(project)
-        .map(|(first, last)| ActivePeriod {
+fn period(
+    start_spans: &BTreeMap<ProjectId, (Instant, Instant)>,
+    tz: &TimeZone,
+    project: ProjectId,
+) -> Option<ActivePeriod> {
+    start_spans
+        .get(&project)
+        .map(|&(first, last)| ActivePeriod {
             first: local_date(first, tz),
             last: local_date(last, tz),
         })
