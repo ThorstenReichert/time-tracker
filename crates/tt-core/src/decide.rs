@@ -4,49 +4,46 @@
 mod catalog;
 mod tracking;
 
-pub(crate) use catalog::validate_settings;
-
 use crate::{Command, Ctx, DomainError, Event, State};
 
 /// Decides what `cmd` changes, given `state` and `ctx`. Same inputs, same output.
 pub fn decide(state: &State, ctx: &Ctx, cmd: &Command) -> Result<Vec<Event>, DomainError> {
-    let catalog = &state.catalog;
     match cmd {
         Command::CreateClient {
             name,
             abbreviation,
             rule,
-        } => catalog::create_client(catalog, ctx, (name, abbreviation.as_deref()), *rule),
+        } => catalog::create_client(state, ctx, (name, abbreviation.as_deref()), *rule),
         Command::UpdateClient {
             id,
             name,
             abbreviation,
             rule,
-        } => catalog::update_client(catalog, *id, (name, abbreviation.as_deref()), *rule),
+        } => catalog::update_client(state, *id, (name, abbreviation.as_deref()), *rule),
         Command::ArchiveClient { id } => catalog::archive_client(state, ctx, *id),
-        Command::UnarchiveClient { id } => catalog::unarchive_client(catalog, *id),
+        Command::UnarchiveClient { id } => catalog::unarchive_client(state, *id),
         Command::CreateProject {
             client,
             name,
             abbreviation,
-        } => catalog::create_project(catalog, ctx, *client, (name, abbreviation.as_deref())),
+        } => catalog::create_project(state, ctx, *client, (name, abbreviation.as_deref())),
         Command::UpdateProject {
             id,
             name,
             abbreviation,
-        } => catalog::update_project(catalog, *id, (name, abbreviation.as_deref())),
+        } => catalog::update_project(state, *id, (name, abbreviation.as_deref())),
         Command::ArchiveProject { id } => catalog::archive_project(state, ctx, *id),
-        Command::UnarchiveProject { id } => catalog::unarchive_project(catalog, *id),
+        Command::UnarchiveProject { id } => catalog::unarchive_project(state, *id),
         Command::CreateTask {
             project,
             name,
             abbreviation,
-        } => catalog::create_task(catalog, ctx, *project, (name, abbreviation.as_deref())),
+        } => catalog::create_task(state, ctx, *project, (name, abbreviation.as_deref())),
         Command::UpdateTask {
             id,
             name,
             abbreviation,
-        } => catalog::update_task(catalog, *id, (name, abbreviation.as_deref())),
+        } => catalog::update_task(state, *id, (name, abbreviation.as_deref())),
         Command::UpdateSettings { settings } => catalog::update_settings(settings),
         Command::Start { project, task } => tracking::start(state, ctx, *project, task),
         Command::Stop { at } => tracking::stop(state, ctx, *at),

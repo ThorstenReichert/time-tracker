@@ -287,4 +287,10 @@ once.
 | AC-20 | 4 |
 
 ## Deviations
-None yet.
+- Step 2: the five hand-built invariant tests stay in their files until step 5, where the
+  `State` they build goes away; they then move to `tt-core/tests/invariants.rs`. Step 2 adds
+  that file with one test per `EntryCheck` branch and the catalog counter check.
+- Step 2: `EntryCheck` has no `finish()`. Every violation, including "more than one running
+  entry", is found at the entry that causes it, so there is nothing left to check at the end.
+- Step 2: `read::task_totals(catalog, &totals, running_task)` takes no `now`. The totals come
+  in already computed up to `now` (`Db::task_totals(now)`), so the read model doesn't need it.

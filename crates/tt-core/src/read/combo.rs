@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Abbreviation, Catalog, ClientId, Combo, Entries, Name};
+use crate::{Abbreviation, Catalog, ClientId, Combo, Name};
 
 /// A combo with its names, for lists and matching. `label` is "Client / Project / Task"
 /// (or "Client / Project" without a task). `short_label` has the same shape with each
@@ -89,14 +89,20 @@ pub(crate) fn is_active(catalog: &Catalog, combo: Combo) -> bool {
 }
 
 /// The newest `n` distinct active combos, newest first: the read set of the recents (R7)
-/// and of the quick-switch ranking. Archived combos don't use up any of the `n`.
-pub fn recent_combos(catalog: &Catalog, entries: &Entries, n: usize) -> Vec<Combo> {
-    entries.recent_combos_where(n, |c| is_active(catalog, c))
+/// and of the quick-switch ranking. `booked` is every distinct combo with entries, by its
+/// latest start, newest first. Archived combos don't use up any of the `n`.
+pub fn recent_combos(catalog: &Catalog, booked: &[Combo], n: usize) -> Vec<Combo> {
+    booked
+        .iter()
+        .copied()
+        .filter(|c| is_active(catalog, *c))
+        .take(n)
+        .collect()
 }
 
 /// The recents (R7): the newest `n` distinct active combos with their names.
-pub fn recents(catalog: &Catalog, entries: &Entries, n: usize) -> Vec<ComboRow> {
-    rows(catalog, &recent_combos(catalog, entries, n))
+pub fn recents(catalog: &Catalog, booked: &[Combo], n: usize) -> Vec<ComboRow> {
+    rows(catalog, &recent_combos(catalog, booked, n))
 }
 
 /// The rows of `combos` that are active, in order.

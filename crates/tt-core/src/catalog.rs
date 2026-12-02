@@ -190,25 +190,21 @@ pub struct Catalog {
     pub(crate) projects: BTreeMap<ProjectId, Project>,
     pub(crate) tasks: BTreeMap<TaskId, Task>,
     pub(crate) settings: Settings,
-    pub(crate) counters: Counters,
 }
 
 impl Catalog {
-    /// Builds a catalog from loaded rows. It isn't validated here; the loader runs
-    /// `State::check_invariants` on the whole state.
+    /// Builds a catalog from loaded rows. It isn't validated here; see `check_catalog`.
     pub fn from_parts(
         clients: impl IntoIterator<Item = Client>,
         projects: impl IntoIterator<Item = Project>,
         tasks: impl IntoIterator<Item = Task>,
         settings: Settings,
-        counters: Counters,
     ) -> Self {
         Self {
             clients: clients.into_iter().map(|c| (c.id, c)).collect(),
             projects: projects.into_iter().map(|p| (p.id, p)).collect(),
             tasks: tasks.into_iter().map(|t| (t.id, t)).collect(),
             settings,
-            counters,
         }
     }
 
@@ -300,9 +296,5 @@ impl Catalog {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
-    }
-
-    pub fn counters(&self) -> Counters {
-        self.counters
     }
 }

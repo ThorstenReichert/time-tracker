@@ -126,7 +126,6 @@ impl<'c> Db<'c> {
                 rows::task,
             )?,
             rows::settings(conn)?,
-            rows::counters(conn)?,
         ))
     }
 

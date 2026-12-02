@@ -1,12 +1,14 @@
-//! Tracking commands: start/stop/switch (R4, R5), entries after the fact and edits (R10,
-//! R11), validation (R12) and notes (R13).
+//! Tracking commands as events, over the rules in `rules::tracking`.
 
 use jiff::civil;
 
-use super::catalog::new_task;
+use super::catalog::task_row;
+use crate::rules::tracking::{
+    self as rules, ComboTask, ResolvedCombo, StopOrDiscard, end_running_now,
+};
 use crate::{
-    Catalog, Combo, Ctx, DomainError, Entries, Entry, EntryId, Event, Instant, Note, ProjectId,
-    State, TaskChoice, to_instant,
+    Combo, Ctx, DomainError, Entry, EntryId, Event, Instant, ProjectId, State, TaskChoice,
+    to_instant,
 };
 
 pub(super) fn start(
@@ -15,28 +17,25 @@ pub(super) fn start(
     project: ProjectId,
     task: &TaskChoice,
 ) -> Result<Vec<Event>, DomainError> {
-    let resolved = resolve_combo(&state.catalog, ctx, project, task, None)?;
+    let resolved = rules::resolve_combo(&state.catalog, project, task, None)?;
     let now = ctx.now;
     let mut events = Vec::new();
 
     let running = state.entries.running();
     if let Some(running) = running {
-        if resolved.new_task.is_none() && running.combo() == resolved.combo {
+        if rules::is_running_combo(running, &resolved) {
             return Ok(events); // already running on this combo: nothing to do
         }
-        events.push(end_running_now(running, now)?);
+        events.push(end_event(running, end_running_now(running, now)?));
     }
 
     // The new entry runs from `now`; nothing else may still be open at or after `now`.
-    ensure_no_overlap(&state.entries, now, None, running.map(|r| r.id))?;
+    rules::no_overlap(first_overlap(state, now, None, running.map(|r| r.id)))?;
 
-    let combo = resolved.combo;
-    if let Some(task) = resolved.new_task {
-        events.push(Event::TaskCreated { task });
-    }
+    let combo = combo_with_task(state, ctx, resolved, &mut events);
     events.push(Event::EntryStarted {
         entry: Entry {
-            id: state.catalog.counters.entry(),
+            id: state.counters.entry(),
             project: combo.project,
             task: combo.task,
             start: now,
@@ -56,16 +55,10 @@ pub(super) fn stop(
 ) -> Result<Vec<Event>, DomainError> {
     let running = state.entries.running().ok_or(DomainError::NotRunning)?;
     match at {
-        None => Ok(vec![end_running_now(running, ctx.now)?]),
-        // A typed time is never adjusted: it must lie after the start and not in the future.
+        None => Ok(vec![end_event(running, end_running_now(running, ctx.now)?)]),
         Some(local) => {
             let end = to_instant(&ctx.tz, local)?;
-            if end > ctx.now {
-                return Err(DomainError::EndInFuture);
-            }
-            if end <= running.start {
-                return Err(DomainError::EndNotAfterStart);
-            }
+            rules::typed_stop(running, ctx.now, end)?;
             Ok(vec![Event::EntryStopped {
                 id: running.id,
                 end,
@@ -83,21 +76,19 @@ pub(super) fn add_entry(
     (start, end): (civil::DateTime, civil::DateTime),
     note: Option<&str>,
 ) -> Result<Vec<Event>, DomainError> {
-    let resolved = resolve_combo(&state.catalog, ctx, project, task, None)?;
+    let resolved = rules::resolve_combo(&state.catalog, project, task, None)?;
     let (start, end) = (to_instant(&ctx.tz, start)?, to_instant(&ctx.tz, end)?);
-    validate_interval(ctx.now, start, Some(end))?;
-    let note = parse_note(note)?;
-    ensure_no_overlap(&state.entries, start, Some(end), None)?;
+    rules::validate_interval(ctx.now, start, Some(end))?;
+    let note = rules::parse_note(note)?;
+    rules::no_overlap(first_overlap(state, start, Some(end), None))?;
 
     let mut events = Vec::new();
-    if let Some(task) = resolved.new_task {
-        events.push(Event::TaskCreated { task });
-    }
+    let combo = combo_with_task(state, ctx, resolved, &mut events);
     events.push(Event::EntryAdded {
         entry: Entry {
-            id: state.catalog.counters.entry(),
-            project: resolved.combo.project,
-            task: resolved.combo.task,
+            id: state.counters.entry(),
+            project: combo.project,
+            task: combo.task,
             start,
             end: Some(end),
             note,
@@ -126,35 +117,24 @@ pub(super) fn edit_entry(
         .entries
         .get(edit.id)
         .ok_or(DomainError::UnknownEntry(edit.id))?;
-    let resolved = resolve_combo(
+    let resolved = rules::resolve_combo(
         &state.catalog,
-        ctx,
         edit.project,
         edit.task,
         Some(current.combo()),
     )?;
     let start = to_instant(&ctx.tz, edit.start)?;
     let end = edit.end.map(|e| to_instant(&ctx.tz, e)).transpose()?;
-    // Only the running entry may stay open; giving it an end stops it (R11).
-    if end.is_none() && !current.is_running() {
-        return Err(DomainError::EndRequired);
-    }
-    validate_interval(ctx.now, start, end)?;
-    let note = parse_note(edit.note)?;
-    ensure_no_overlap(&state.entries, start, end, Some(edit.id))?;
+    rules::edit_end(current, end)?;
+    rules::validate_interval(ctx.now, start, end)?;
+    let note = rules::parse_note(edit.note)?;
+    rules::no_overlap(first_overlap(state, start, end, Some(edit.id)))?;
 
-    let combo = resolved.combo;
-    let unchanged = resolved.new_task.is_none()
-        && current.combo() == combo
-        && (current.start, current.end) == (start, end)
-        && current.note == note;
-    if unchanged {
+    if rules::edit_is_unchanged(current, &resolved, (start, end), note.as_ref()) {
         return Ok(vec![]);
     }
     let mut events = Vec::new();
-    if let Some(task) = resolved.new_task {
-        events.push(Event::TaskCreated { task });
-    }
+    let combo = combo_with_task(state, ctx, resolved, &mut events);
     events.push(Event::EntryUpdated {
         entry: Entry {
             id: edit.id,
@@ -175,104 +155,51 @@ pub(super) fn delete_entry(state: &State, id: EntryId) -> Result<Vec<Event>, Dom
     Ok(vec![Event::EntryDeleted { id }])
 }
 
-/// A combo checked against the catalog. `new_task` is set when the command creates the task.
-struct Resolved {
-    combo: Combo,
-    new_task: Option<crate::Task>,
+/// The event that ends the running entry.
+fn end_event(running: &Entry, how: StopOrDiscard) -> Event {
+    match how {
+        StopOrDiscard::Stop { end } => Event::EntryStopped {
+            id: running.id,
+            end,
+            updated_at: end,
+        },
+        StopOrDiscard::Discard => Event::EntryDeleted { id: running.id },
+    }
 }
 
-/// Checks the combo of a new or edited entry. It must be active (R2b), unless it is the
-/// edited entry's `current` combo: an entry may stay on an archived project.
-fn resolve_combo(
-    catalog: &Catalog,
+/// The combo to book, creating its task first if the command asks for a new one (R3).
+fn combo_with_task(
+    state: &State,
     ctx: &Ctx,
-    project: ProjectId,
-    task: &TaskChoice,
-    current: Option<Combo>,
-) -> Result<Resolved, DomainError> {
-    catalog
-        .project(project)
-        .ok_or(DomainError::UnknownProject(project))?;
-    let (task_id, new_task) = match task {
-        TaskChoice::NoTask => (None, None),
-        TaskChoice::Existing(id) => {
-            let task = catalog.task(*id).ok_or(DomainError::UnknownTask(*id))?;
-            if task.project != project {
-                return Err(DomainError::TaskNotInProject { task: *id, project });
-            }
-            (Some(*id), None)
-        }
-        TaskChoice::New(name) => {
-            let task = new_task(catalog, ctx, project, (name, None))?;
-            (Some(task.id), Some(task))
+    resolved: ResolvedCombo,
+    events: &mut Vec<Event>,
+) -> Combo {
+    let task = match resolved.task {
+        ComboTask::None => None,
+        ComboTask::Existing(id) => Some(id),
+        ComboTask::New(naming) => {
+            let task = task_row(state, ctx, resolved.project, naming);
+            let id = task.id;
+            events.push(Event::TaskCreated { task });
+            Some(id)
         }
     };
-    let combo = Combo {
-        project,
-        task: task_id,
-    };
-    if current != Some(combo)
-        && let Some(item) = catalog.archived_in(project, task_id)
-    {
-        return Err(DomainError::Archived { item });
+    Combo {
+        project: resolved.project,
+        task,
     }
-    Ok(Resolved { combo, new_task })
 }
 
-/// Ends the running entry at `now`. An entry started in this very second is discarded
-/// instead of being saved with zero length (plan.md "Zero-length running entry").
-fn end_running_now(running: &Entry, now: Instant) -> Result<Event, DomainError> {
-    if now < running.start {
-        // The clock went back: stopping now would put the end before the start.
-        return Err(DomainError::EndNotAfterStart);
-    }
-    if now == running.start {
-        return Ok(Event::EntryDeleted { id: running.id });
-    }
-    Ok(Event::EntryStopped {
-        id: running.id,
-        end: now,
-        updated_at: now,
-    })
-}
-
-/// R12: no start or end in the future, and the end after the start.
-fn validate_interval(
-    now: Instant,
-    start: Instant,
-    end: Option<Instant>,
-) -> Result<(), DomainError> {
-    if start > now {
-        return Err(DomainError::StartInFuture);
-    }
-    if let Some(end) = end {
-        if end > now {
-            return Err(DomainError::EndInFuture);
-        }
-        if end <= start {
-            return Err(DomainError::EndNotAfterStart);
-        }
-    }
-    Ok(())
-}
-
-/// R12: the interval may not overlap another entry; the error names the earliest conflict.
-fn ensure_no_overlap(
-    entries: &Entries,
+/// The earliest entry overlapping `[start, end)`, leaving out `except` (R12).
+fn first_overlap(
+    state: &State,
     start: Instant,
     end: Option<Instant>,
     except: Option<EntryId>,
-) -> Result<(), DomainError> {
-    match entries.overlapping(start, end, except).first() {
-        Some(other) => Err(DomainError::Overlap {
-            with: other.id,
-            start: other.start,
-            end: other.end,
-        }),
-        None => Ok(()),
-    }
-}
-
-fn parse_note(note: Option<&str>) -> Result<Option<Note>, DomainError> {
-    note.map(Note::parse).transpose().map(Option::flatten)
+) -> Option<&Entry> {
+    state
+        .entries
+        .overlapping(start, end, except)
+        .first()
+        .copied()
 }

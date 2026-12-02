@@ -860,7 +860,8 @@ fn an_archived_client_makes_its_projects_unbookable() {
 fn a_running_entry_on_an_archived_project_breaks_the_invariants() {
     // decide never produces it (archiving the running project is rejected); a hand-edited
     // database would load read-only (AC-9).
-    let mut catalog = web_running().catalog().clone();
+    let running = web_running();
+    let mut catalog = running.catalog().clone();
     let mut web = catalog.project(WEB).unwrap().clone();
     web.archived_at = Some(t("2026-10-17T09:30"));
     catalog = tt_core::Catalog::from_parts(
@@ -870,11 +871,10 @@ fn a_running_entry_on_an_archived_project_breaks_the_invariants() {
             .map(|p| if p.id == WEB { web.clone() } else { p.clone() }),
         catalog.tasks().cloned(),
         catalog.settings().clone(),
-        catalog.counters(),
     );
     let entries =
         tt_core::Entries::from_parts([running_entry(1, WEB, None, t("2026-10-17T09:00"))]);
-    let state = State::from_parts(catalog, entries);
+    let state = State::from_parts(catalog, running.counters(), entries);
     let violation = state.check_invariants().unwrap_err();
     assert!(violation.0.contains("archived project 1"), "{violation}");
 }

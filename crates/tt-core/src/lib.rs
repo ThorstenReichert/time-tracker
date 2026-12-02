@@ -1,5 +1,6 @@
-//! Functional core of the time tracker: domain types, the Decider (`decide`/`evolve`),
-//! invariants, rounding and read models. Pure and deterministic: no IO, no clock, no
+//! Functional core of the time tracker: domain types, the business rules as pure functions
+//! (`rules`), invariants, rounding and read models. The Decider (`decide`/`evolve`) is being
+//! replaced (changes/2026-12-02-simplify-core). Pure and deterministic: no IO, no clock, no
 //! time-zone lookup. Everything non-deterministic comes in through [`Ctx`].
 
 mod abbreviation;
@@ -19,6 +20,8 @@ mod name;
 mod note;
 pub mod read;
 pub mod rounding;
+pub mod rules;
+mod snapshot;
 mod state;
 
 #[cfg(feature = "test-support")]
@@ -35,8 +38,10 @@ pub use event::Event;
 pub use evolve::{evolve, evolve_all};
 pub use ids::{ClientId, EntryId, ProjectId, TaskId};
 pub use instant::Instant;
+pub use invariants::{EntryCheck, check_catalog};
 pub use localtime::{to_instant, to_local};
 pub use name::Name;
 pub use note::Note;
 pub use rounding::{RoundingDirection, RoundingLevel, RoundingRule, RoundingUnit};
+pub use snapshot::Snapshot;
 pub use state::State;

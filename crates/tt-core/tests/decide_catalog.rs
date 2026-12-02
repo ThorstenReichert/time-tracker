@@ -81,7 +81,7 @@ fn create_client_emits_the_full_row_with_the_next_id() {
             }
         }]
     );
-    assert_eq!(state.catalog().counters().next_client, 2);
+    assert_eq!(state.counters().next_client, 2);
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn ids_increase_per_kind() {
     assert_eq!(clients, [1, 2]);
     assert_eq!(projects, [(1, 1), (2, 2)]);
     assert_eq!(
-        c.counters(),
+        state.counters(),
         Counters {
             next_client: 3,
             next_project: 3,
@@ -364,24 +364,17 @@ fn loaded_data_that_breaks_an_invariant_is_detected() {
         [],
         [],
         Settings::default(),
-        counters,
     );
     assert!(
-        State::from_parts(dup, Entries::default())
+        State::from_parts(dup, counters, Entries::default())
             .check_invariants()
             .is_err()
     );
 
     // A counter that isn't ahead of the IDs would reuse an ID.
-    let behind = Catalog::from_parts(
-        [client(1, "Acme")],
-        [],
-        [],
-        Settings::default(),
-        Counters::default(),
-    );
+    let behind = Catalog::from_parts([client(1, "Acme")], [], [], Settings::default());
     assert!(
-        State::from_parts(behind, Entries::default())
+        State::from_parts(behind, Counters::default(), Entries::default())
             .check_invariants()
             .is_err()
     );
@@ -602,7 +595,8 @@ fn loaded_data_with_a_name_clashing_with_an_abbreviation_is_detected() {
     };
     let valid = |clients: [Client; 2]| {
         State::from_parts(
-            Catalog::from_parts(clients, [], [], Settings::default(), counters),
+            Catalog::from_parts(clients, [], [], Settings::default()),
+            counters,
             Entries::default(),
         )
         .check_invariants()
@@ -660,8 +654,8 @@ fn archived_siblings_count_for_names_and_abbreviations() {
             ],
             [],
             Settings::default(),
-            counters,
         ),
+        counters,
         Entries::default(),
     );
     state.check_invariants().unwrap();

@@ -188,14 +188,21 @@ impl App {
     pub fn recents(&self) -> Result<Vec<ComboRow>, AppError> {
         self.read(|state| {
             let n = state.catalog().settings().recents_n as usize;
-            read::recents(state.catalog(), state.entries(), n)
+            read::recents(
+                state.catalog(),
+                &state.entries().recent_combos(usize::MAX),
+                n,
+            )
         })
     }
 
     pub fn quick_switch(&self, query: &str) -> Result<Vec<ComboRow>, AppError> {
         self.read(|state| {
-            let recents =
-                read::recent_combos(state.catalog(), state.entries(), read::QUICK_SWITCH_RECENCY);
+            let recents = read::recent_combos(
+                state.catalog(),
+                &state.entries().recent_combos(usize::MAX),
+                read::QUICK_SWITCH_RECENCY,
+            );
             read::quick_switch(state.catalog(), &recents, query)
         })
     }
@@ -222,12 +229,21 @@ impl App {
     /// The Archive view: archived clients and archived projects by client, with the projects'
     /// active periods (R2e, R2j).
     pub fn archive_view(&self, ctx: &Ctx) -> Result<Vec<ArchivedClient>, AppError> {
-        self.read(|state| read::archive_view(state.catalog(), state.entries(), &ctx.tz))
+        self.read(|state| {
+            read::archive_view(state.catalog(), &state.entries().start_spans(), &ctx.tz)
+        })
     }
 
     /// All-time totals per active task (R26). A running entry counts up to `ctx.now`.
     pub fn task_totals(&self, ctx: &Ctx) -> Result<Vec<TaskTotalsClient>, AppError> {
-        self.read(|state| read::task_totals(state.catalog(), state.entries(), ctx.now))
+        self.read(|state| {
+            let entries = state.entries();
+            read::task_totals(
+                state.catalog(),
+                &entries.task_totals(ctx.now),
+                entries.running().and_then(|e| e.task),
+            )
+        })
     }
 
     pub fn task_matches(&self, project: ProjectId, text: &str) -> Result<TaskMatches, AppError> {

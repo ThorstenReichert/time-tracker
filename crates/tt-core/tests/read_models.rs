@@ -329,10 +329,10 @@ fn day_entries_are_listed_newest_first_with_names_and_notes() {
 fn recents_are_distinct_newest_first_and_capped() {
     let s = worked_day();
     let s = start_at(s, "2026-10-17T12:00", WEB);
-    let rows = read::recents(s.catalog(), s.entries(), 8);
+    let rows = recents(s.catalog(), s.entries(), 8);
     let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
     assert_eq!(labels, ["Acme / Web", "Beta / Ops", "Beta / API"]);
-    assert_eq!(read::recents(s.catalog(), s.entries(), 2).len(), 2);
+    assert_eq!(recents(s.catalog(), s.entries(), 2).len(), 2);
 }
 
 #[test]
@@ -486,14 +486,14 @@ fn archived_items_are_not_offered() {
             created_at: now,
         }],
         Settings::default(),
-        Counters {
-            next_client: 3,
-            next_project: 3,
-            next_task: 2,
-            next_entry: 1,
-        },
     );
-    State::from_parts(catalog.clone(), Entries::default())
+    let counters = Counters {
+        next_client: 3,
+        next_project: 3,
+        next_task: 2,
+        next_entry: 1,
+    };
+    State::from_parts(catalog.clone(), counters, Entries::default())
         .check_invariants()
         .unwrap();
     let all: Vec<_> = read::quick_switch(&catalog, &[], "e")
@@ -516,7 +516,7 @@ fn archived_items_are_not_offered() {
         created_at: now,
         updated_at: now,
     }]);
-    assert!(read::recents(&catalog, &on_api, 8).is_empty());
+    assert!(recents(&catalog, &on_api, 8).is_empty());
     assert!(read::task_matches(&catalog, WEB, "rev").tasks.is_empty());
     // An archived name still counts, so it isn't offered for creation (OQ-7).
     assert_eq!(
@@ -896,14 +896,14 @@ fn archived_combos_do_not_use_up_the_recents() {
         ],
     );
     let labels = |n| -> Vec<String> {
-        read::recents(s.catalog(), s.entries(), n)
+        recents(s.catalog(), s.entries(), n)
             .into_iter()
             .map(|r| r.label)
             .collect()
     };
     assert_eq!(labels(2), ["Beta / API", "Beta / Ops"]);
     assert_eq!(
-        read::recent_combos(s.catalog(), s.entries(), 8),
+        recent_combos(s.catalog(), s.entries(), 8),
         [
             Combo {
                 project: API,
@@ -916,7 +916,7 @@ fn archived_combos_do_not_use_up_the_recents() {
         ]
     );
     // The quick-switch's blank list and its matches skip the archived project too.
-    let recents = read::recent_combos(s.catalog(), s.entries(), read::QUICK_SWITCH_RECENCY);
+    let recents = recent_combos(s.catalog(), s.entries(), read::QUICK_SWITCH_RECENCY);
     let blank: Vec<_> = read::quick_switch(s.catalog(), &recents, "")
         .into_iter()
         .map(|r| r.label)
@@ -1095,7 +1095,7 @@ fn period(first: &str, last: &str) -> Option<read::ActivePeriod> {
 #[test]
 fn archive_view_groups_and_orders_archived_projects() {
     let s = archive_view_state();
-    let view = read::archive_view(s.catalog(), s.entries(), &berlin());
+    let view = archive_view(s.catalog(), s.entries(), &berlin());
     let rows = |c: &read::ArchivedClient| -> Vec<(u64, Option<read::ActivePeriod>)> {
         c.projects
             .iter()
@@ -1146,7 +1146,7 @@ fn archive_view_lists_archived_clients_with_all_their_projects() {
             },
         ],
     );
-    let view = read::archive_view(s.catalog(), s.entries(), &berlin());
+    let view = archive_view(s.catalog(), s.entries(), &berlin());
     let summary: Vec<_> = view
         .iter()
         .map(|c| (c.client.get(), c.archived, c.projects.len()))
@@ -1186,7 +1186,7 @@ fn archive_view_lists_archived_clients_with_all_their_projects() {
 #[test]
 fn archive_view_is_empty_without_archived_projects() {
     let s = catalog();
-    assert!(read::archive_view(s.catalog(), s.entries(), &berlin()).is_empty());
+    assert!(archive_view(s.catalog(), s.entries(), &berlin()).is_empty());
 }
 
 #[test]
@@ -1202,7 +1202,7 @@ fn archive_view_days_are_local_start_dates() {
             Command::ArchiveProject { id: WEB },
         ],
     );
-    let view = read::archive_view(s.catalog(), s.entries(), &berlin());
+    let view = archive_view(s.catalog(), s.entries(), &berlin());
     assert_eq!(view.len(), 1);
     assert_eq!(view[0].client, ACME);
     assert_eq!(
@@ -1443,7 +1443,7 @@ fn shape(view: &[read::TaskTotalsClient]) -> Vec<(u64, Vec<ProjectShape>)> {
 #[test]
 fn task_totals_lists_active_tasks_in_order() {
     let s = task_totals_state();
-    let view = read::task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
+    let view = task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
     assert_eq!(
         shape(&view),
         [
@@ -1491,9 +1491,8 @@ fn task_totals_leave_out_archived_tasks() {
         c.projects().cloned(),
         tasks,
         c.settings().clone(),
-        c.counters(),
     );
-    let view = read::task_totals(&catalog, s.entries(), t("2026-10-20T18:00"));
+    let view = task_totals(&catalog, s.entries(), t("2026-10-20T18:00"));
     let web: Vec<_> = view[0].projects[1]
         .tasks
         .iter()
@@ -1505,8 +1504,7 @@ fn task_totals_leave_out_archived_tasks() {
 #[test]
 fn task_totals_count_the_running_entry_up_to_now() {
     let s = task_totals_state();
-    let spec =
-        |now: &str| read::task_totals(s.catalog(), s.entries(), t(now))[0].projects[0].tasks[0];
+    let spec = |now: &str| task_totals(s.catalog(), s.entries(), t(now))[0].projects[0].tasks[0];
     assert_eq!(spec("2026-10-20T17:00").seconds, 0);
     assert_eq!(spec("2026-10-20T17:45").seconds, 45 * MIN);
 }
@@ -1520,14 +1518,40 @@ fn task_totals_are_empty_without_tasks() {
         [add_entry(API, "2026-10-15T09:00", "2026-10-15T10:00")],
     );
     // Review is Acme's only task, so only Acme / Web shows.
-    let view = read::task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
+    let view = task_totals(s.catalog(), s.entries(), t("2026-10-20T18:00"));
     assert_eq!(shape(&view), [(1, vec![(1, vec![(1, 0, false)])])]);
     assert!(
-        read::task_totals(
+        task_totals(
             &Catalog::default(),
             &Entries::default(),
             t("2026-10-20T18:00")
         )
         .is_empty()
     );
+}
+
+// The read models take plain values since changes/2026-12-02-simplify-core; these give them
+// what tt-store's queries give the app, from the in-memory entries.
+fn recents(catalog: &Catalog, entries: &Entries, n: usize) -> Vec<read::ComboRow> {
+    read::recents(catalog, &entries.recent_combos(usize::MAX), n)
+}
+
+fn recent_combos(catalog: &Catalog, entries: &Entries, n: usize) -> Vec<Combo> {
+    read::recent_combos(catalog, &entries.recent_combos(usize::MAX), n)
+}
+
+fn archive_view(
+    catalog: &Catalog,
+    entries: &Entries,
+    tz: &jiff::tz::TimeZone,
+) -> Vec<read::ArchivedClient> {
+    read::archive_view(catalog, &entries.start_spans(), tz)
+}
+
+fn task_totals(catalog: &Catalog, entries: &Entries, now: Instant) -> Vec<read::TaskTotalsClient> {
+    read::task_totals(
+        catalog,
+        &entries.task_totals(now),
+        entries.running().and_then(|e| e.task),
+    )
 }

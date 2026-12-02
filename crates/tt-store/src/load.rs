@@ -27,7 +27,6 @@ impl Store {
             )?,
             rows::rows(conn, &format!("SELECT {TASK_COLUMNS} FROM task"), [], task)?,
             rows::settings(conn)?,
-            rows::counters(conn)?,
         );
         let entries = rows::rows(
             conn,
@@ -35,6 +34,10 @@ impl Store {
             [],
             entry,
         )?;
-        Ok(State::from_parts(catalog, Entries::from_parts(entries)))
+        Ok(State::from_parts(
+            catalog,
+            rows::counters(conn)?,
+            Entries::from_parts(entries),
+        ))
     }
 }

@@ -181,6 +181,24 @@ impl Entries {
         }
     }
 
+    /// `start_span` of every project with entries: the input of `read::archive_view`, as
+    /// tt-store's `Db::start_spans` gives it.
+    pub fn start_spans(&self) -> BTreeMap<ProjectId, (Instant, Instant)> {
+        self.by_project
+            .keys()
+            .filter_map(|p| self.start_span(*p).map(|span| (*p, span)))
+            .collect()
+    }
+
+    /// `task_total` of every task with entries: the input of `read::task_totals`, as
+    /// tt-store's `Db::task_totals` gives it.
+    pub fn task_totals(&self, now: Instant) -> BTreeMap<TaskId, TaskTotal> {
+        self.by_task
+            .keys()
+            .map(|t| (*t, self.task_total(*t, now)))
+            .collect()
+    }
+
     /// All entries ordered by start. Only for invariant checks, never for `decide`.
     pub(crate) fn all(&self) -> impl Iterator<Item = &Entry> {
         self.by_start.iter().map(|(_, id)| &self.by_id[id])
@@ -209,10 +227,6 @@ impl Entries {
                 [one] => self.running == Some(one.id),
                 _ => true, // more than one running entry is reported separately
             }
-    }
-
-    pub(crate) fn running_count(&self) -> usize {
-        self.by_id.values().filter(|e| e.is_running()).count()
     }
 
     pub(crate) fn insert(&mut self, entry: Entry) {

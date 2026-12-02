@@ -23,7 +23,7 @@ pub fn evolve_all<'a>(state: State, events: impl IntoIterator<Item = &'a Event>)
 fn apply(state: &mut State, event: &Event) {
     let entries = &mut state.entries;
     let catalog = &mut state.catalog;
-    let counters = &mut catalog.counters;
+    let counters = &mut state.counters;
     match event {
         Event::ClientCreated { client } => {
             counters.next_client = counters.next_client.max(client.id.get() + 1);
