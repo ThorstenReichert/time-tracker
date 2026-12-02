@@ -22,14 +22,16 @@ Every finding is tagged with its pass and its severity, and names the file and l
      threads or global mutable state. `BTreeMap`/`BTreeSet`, not hash maps. `#[allow]` on
      the purity lints only in `testing.rs`.
    - Dependencies point inward only: `src-tauri, tt-cli → tt-app → tt-store → tt-core`.
-   - No business-rule `if` in tt-app, the drivers or the UI. Such rules belong in tt-core.
-   - Every change to State is an Event, and events are self-contained: tt-store never reads
-     State. `decide` reaches entries only through named queries (OQ-9), and read models take
-     entries as input, never `State`.
-   - The write path order holds: decide → evolve a candidate → one transaction → commit →
-     swap → publish. On a store error, State is reloaded from the DB.
-   - Startup order: lock → backup → migrations → load and check invariants.
-   - The OQ-3 to OQ-9 decisions in `spec.md` §4 are respected.
+   - Rule placement: a business rule is a pure helper in tt-core (`rules/`, `read/`), called
+     by a tt-app service. No business-rule `if` in a service beyond read → check → write, and
+     none in tt-store, the drivers or the UI.
+   - A command is one service in `tt-app/src/service/`, run inside one `Store::write`
+     transaction: every check before the first write, IDs from `Db::take_id`, writes in the
+     order stop → task → entry, and `Changes` set for every part it writes.
+   - SQLite is the only copy of the data: nothing in tt-app caches catalog or entries between
+     calls. Read models get what the named queries of `Db` return, never all entries.
+   - Startup order: lock → backup → migrations → streamed invariant check.
+   - The OQ-4 to OQ-8 and OQ-10 decisions in `spec.md` §4 are respected.
    - Every feature can be reached without the UI (tt-app, tt-cli).
    - Each requirement has the proof `plan.md` names. New UI views have a `<Name>.test.ts`.
    - Every departure from `plan.md` is recorded in its Deviations section.

@@ -23,6 +23,10 @@ R2 for clients (R2g–R2k) and amendments to R2e/R2f (archived clients in the Ar
 OQ-7 confirmed for clients.
 Amended 2026-11-30 by [changes/2026-11-30-task-totals/spec.md](changes/2026-11-30-task-totals/spec.md):
 R26 (all-time task totals in a new Statistics view) and an amendment to §2 "Windows" (view order).
+Amended 2026-12-02 by [changes/2026-12-02-simplify-core/spec.md](changes/2026-12-02-simplify-core/spec.md):
+R27–R34. The Decider core is replaced by services in tt-app over SQLite, the only copy of the
+data; this replaces §2 "Architecture", parts of "Data model" (IDs, overlap check) and "Testing
+approach". OQ-10 supersedes OQ-3 and OQ-9. R1–R26 are unchanged.
 Revised 2026-11-05 (owner): R10, the day's entries are listed newest first.
 Revised 2026-11-05 (owner): R24, an abbreviation can have up to 50 characters (was 20).
 
@@ -195,6 +199,13 @@ or cloud sync feature.
 ## 2. Design
 
 ### Architecture
+*Replaced 2026-12-02 by [changes/2026-12-02-simplify-core/spec.md](changes/2026-12-02-simplify-core/spec.md)
+§2 "Architecture" (OQ-10): no Decider, no Events, no State in memory. One service per Command
+in tt-app runs read → check (pure helpers in tt-core) → write in one SQLite transaction and
+returns `Changes`. The text below is the original design; the crates, the dependency direction,
+`Ctx`, the single writer, the startup order, the Tauri plugins, the windows and the frontend
+still hold. AGENTS.md "Architecture Overview" describes the current design.*
+
 A single Tauri 2 desktop app. The Rust side is a Cargo workspace built as a **functional core
 with an imperative shell**: all domain decisions live in a pure, deterministic core. The app
 is driven through one write path by the UI, the global hotkey and automated tests (headless
@@ -324,15 +335,16 @@ schema_migrations
 - **Name uniqueness (R1):** checked by `decide`. Backstop: case-insensitive unique indexes on
   `client(name)`, `project(client_id, name)` and `task(project_id, name)`, each
   `COLLATE NOCASE`. Archived rows count too (OQ-7).
-- **Overlap check (R12):** checked by `decide` against the in-memory State only. There is no
-  database backstop; the Decider tests cover it.
+- **Overlap check (R12):** checked by the tracking service with the store's `first_overlap`
+  query and the pure `no_overlap` helper (amended 2026-12-02, simplify-core). There is no
+  database backstop; the rule tests and the startup check cover it.
 - **Switch order:** a switch applies its events in this order: stop the running entry, then
   insert the new one. Uniqueness checks run per statement, so the order is fixed in the
   transaction, not left to chance.
 - **Intervals are half-open `[start, end)`:** a switch shares a boundary with the entry it
   stops, which is not an overlap.
-- **IDs:** assigned by tt-core from counters in State. The `counter` table is written in the
-  same transaction as the rows, so an ID is never reused after a restart, even if the newest
+- **IDs:** taken from the `counter` table by the services (`Db::take_id`, amended 2026-12-02,
+  simplify-core). The `counter` table is written in the same transaction as the rows, so an ID is never reused after a restart, even if the newest
   entry was deleted.
 - **Recents (R7):** derived from the entries ordered by start (distinct combos, active
   only), not stored.
@@ -362,6 +374,10 @@ schema_migrations
 - All data stays in local files the user controls.
 
 ### Testing approach (detailed in stage 4)
+*Amended 2026-12-02 by [changes/2026-12-02-simplify-core/spec.md](changes/2026-12-02-simplify-core/spec.md):
+the Decider tests and the model-based property tests run on an in-memory SQLite database in
+tt-app; the reload-equality test and the load benchmark are gone, because there is no second
+copy of the data and no State to load.*
 - `tt-core`: unit tests for every rounding direction, level and the tie case, worked
   examples from R18, and property tests (`proptest`): rounding is idempotent, `down ≤ raw ≤ up`,
   `|nearest − raw| ≤ u/2`.
@@ -419,7 +435,8 @@ Carried forward:
   and R7.
 
 Architecture decisions from the stage 2 review (2026-10-17):
-- **OQ-3 Event persistence.** Decided: the database stores the State; Events are in-memory
+- **OQ-3 Event persistence.** *Superseded by OQ-10 (2026-12-02): there are no events any
+  more, so there is nothing to persist.* Decided: the database stores the State; Events are in-memory
   descriptions of change. Undo (R10) is an inverse command. No event table in v1.
 - **OQ-4 Rounding units (R17).** Decided: only the units that are exact at 2 decimals (6, 12,
   15, 30, 60 minutes). See AC-3.
@@ -433,7 +450,9 @@ Architecture decisions from the stage 2 review (2026-10-17):
   (changes/2026-11-05-archive-clients, R2i).
 - **OQ-8 Live database location.** Decided: `%LOCALAPPDATA%`, which isn't roamed or synced.
   The backup default follows (R22).
-- **OQ-9 Storage seam.** Decided: whole `State` in memory with a pure Decider (as above).
+- **OQ-9 Storage seam.** *Superseded by OQ-10 (2026-12-02): no State in memory, so no
+  storage seam and no migration trigger.* Decided: whole `State` in memory with a pure
+  Decider (as above).
   Options considered:
   - *Prefetch Decider* (TigerBeetle-style: the shell loads a command's read set, `decide`
     runs over that slice). Kept as the migration path, not built in v1. Only entries grow, so
@@ -451,6 +470,19 @@ Architecture decisions from the stage 2 review (2026-10-17):
   Accepted risk: State in memory and the database are two copies that could drift; the
   reload-equality test guards it. Trigger for migrating: the load benchmark in Testing
   approach fails (load over 500 ms or memory over 50 MB at 100k entries).
+
+Architecture decision of 2026-12-02 ([changes/2026-12-02-simplify-core](changes/2026-12-02-simplify-core/spec.md)):
+- **OQ-10 Core architecture.** Decided: services in tt-app, one per Command, run read →
+  check → write in one SQLite transaction and return `Changes`; the business rules are pure
+  helpers in tt-core (`rules/`), never in a driver or the UI. SQLite is the only copy of the
+  data. Supersedes OQ-3 (no events, so nothing to persist) and OQ-9 (no State in memory, so
+  no storage seam and no migration trigger). Options considered:
+  - *Keep the Decider.* Rejected: duplicated write logic (decide, evolve and apply for every
+    change), two copies of the truth, and a growth limit.
+  - *A pure `decide` over a per-command read set.* Rejected: its change plan is an Event type
+    again.
+  - *A port trait with services in tt-core.* Rejected: a trait without a second adapter, and
+    a test dependency cycle with tt-store.
 
 ## 5. Areas of concern
 Owner of all items: Thorsten Reichert (single-user project).

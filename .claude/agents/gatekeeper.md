@@ -1,6 +1,6 @@
 ---
 name: gatekeeper
-description: Runs this repo's quality gate (`pwsh scripts/check.ps1`) or a named subset (one crate's tests, one test file, the UI tests, the load benchmark) and reports PASSED, or the failures with the literal error excerpt. Use it after each meaningful step and before every commit, instead of running the checks in the main context. It never edits, fixes or commits anything.
+description: Runs this repo's quality gate (`pwsh scripts/check.ps1`) or a named subset (one crate's tests, one test file, the UI tests) and reports PASSED, or the failures with the literal error excerpt. Use it after each meaningful step and before every commit, instead of running the checks in the main context. It never edits, fixes or commits anything.
 tools: PowerShell, Bash, Read, Grep, Glob
 model: haiku
 ---
@@ -31,9 +31,6 @@ run, and you report what they printed. You are a gate, not a fixer.
   `ALL CHECKS PASSED`.
 - **A named scope:** run only that, for example `cargo test -p tt-core --test read_models`,
   `cargo test -p timetracker-app`, `npm --prefix ui test` or `npm --prefix ui run typecheck`.
-- **The benchmark:** `cargo test -p tt-app --release -- --ignored load_bench`. Report the
-  numbers it prints (load + check ms, memory MB, startup ms, `execute(Start)` ms) next to the
-  limits of 500 ms and 50 MB.
 
 ## Report format
 
@@ -67,7 +64,7 @@ What the excerpt shows, per stage:
 
 ## Also flag
 
-- Ignored Rust tests other than `load_bench` (the plan allows no others). Name them.
+- Any ignored Rust test (there should be none). Name it.
 - A failure that looks environmental rather than caused by the code. For example, linking
   `timetracker.exe` fails with `Access is denied` while a dev build of the app is still
   running from `target\debug` (check with
