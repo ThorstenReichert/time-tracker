@@ -345,3 +345,14 @@ once.
   the number of places a change touches: a command is now one service plus its rule helper,
   with no `Event` variant, `evolve` arm or `apply` arm, and no second copy of the data to
   keep equal.
+- Steps 3–4, files: the services live in `crates/tt-app/src/service.rs` (dispatch) with
+  `service/catalog.rs` and `service/tracking.rs`, not in `service/mod.rs`. The streamed check
+  over the stored data (`check_catalog` + `EntryCheck` fed by `for_each_entry_by_start`)
+  is its own module, `crates/tt-app/src/check.rs`, shared by startup and the debug check
+  in `execute`. Neither file was in the Files table.
+- Step 7 (stage 5 review), fixes on the branch: the `Db::first_overlap` test now gives the
+  later ID the earlier start, so it fails if the query stops ordering by start; a startup test
+  covers an unreadable value in the middle of the entries (R32, `loading: …`); the debug check
+  in `execute` panics with "could not be checked" for a store error and "fails the check"
+  for a violation; `AppError::Read` shows as "Reading failed: …"; `bridge.rs` has a unit test
+  for which `Changes` touch the timer; the tt-cli switch scenario pins 10:22.

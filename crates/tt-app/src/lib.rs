@@ -104,10 +104,16 @@ impl App {
             return Err(self.broken_error(&inner));
         };
         let changes = store.write(|db| service::run(db, ctx, &cmd))?;
-        if cfg!(debug_assertions)
-            && let Err(e) = store.read(check::check_stored)
-        {
-            panic!("the stored data after {cmd:?} fails the check: {e}");
+        if cfg!(debug_assertions) {
+            match store.read(check::check_stored) {
+                Ok(()) => {}
+                Err(check::CheckError::Invalid(v)) => {
+                    panic!("the stored data after {cmd:?} fails the check: {v}")
+                }
+                Err(check::CheckError::Store(e)) => {
+                    panic!("the stored data after {cmd:?} could not be checked: {e}")
+                }
+            }
         }
         if !changes.is_empty() {
             for subscriber in self.subscribers.lock().expect("subscribers lock").iter() {

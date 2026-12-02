@@ -97,7 +97,9 @@ fn the_worked_day_gives_the_planned_numbers() {
     let entries = state["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0]["project"], 1);
-    assert_eq!(entries[0]["end"], entries[1]["start"]);
+    let at_10_22 = json!(1_792_225_320); // 2026-10-17T10:22 in Berlin (CEST) as Unix seconds
+    assert_eq!(entries[0]["end"], at_10_22);
+    assert_eq!(entries[1]["start"], at_10_22);
     assert_eq!(entries[1]["project"], 2);
     assert_eq!(entries[1]["end"], Value::Null);
     s.ok("2026-10-17T11:07", &["start", "--project", "3"]);

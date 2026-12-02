@@ -39,3 +39,22 @@ pub fn start(app: AppHandle, changes: Receiver<Changes>) {
 fn touches_timer(changed: &Changes) -> bool {
     changed.entries || changed.catalog
 }
+
+#[cfg(test)]
+mod tests {
+    use super::touches_timer;
+    use tt_app::Changes;
+
+    #[test]
+    fn the_timer_follows_entries_and_the_catalog_but_not_settings() {
+        let changes = |entries, catalog, settings| Changes {
+            entries,
+            catalog,
+            settings,
+        };
+        assert!(touches_timer(&changes(true, false, false)));
+        assert!(touches_timer(&changes(false, true, false)));
+        assert!(!touches_timer(&changes(false, false, true)));
+        assert!(!touches_timer(&Changes::default()));
+    }
+}

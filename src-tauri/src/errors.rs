@@ -71,7 +71,7 @@ impl UiError {
             },
             AppError::Read(e) => Self {
                 kind: ErrorKind::Store,
-                message: format!("Reading failed, nothing was changed: {e}"),
+                message: format!("Reading failed: {e}"),
             },
             AppError::Broken(reason) => Self::broken(reason),
             AppError::Locked(path) => Self::broken(format!(

@@ -226,7 +226,8 @@ impl<'c> Db<'c> {
     }
 
     /// The all-time total and the last booking per task (R26). A running entry counts up to
-    /// `now`, and an entry never counts below zero. Tasks without entries are missing.
+    /// `now`, and an entry never counts below zero. Tasks without entries are missing. The
+    /// SQL sum mirrors `Entry::duration_until`; change both together.
     pub fn task_totals(&self, now: Instant) -> Result<BTreeMap<TaskId, TaskTotal>, StoreError> {
         Ok(rows::rows(
             self.conn,

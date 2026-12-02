@@ -135,7 +135,7 @@ fn a_store_error_writes_nothing_and_keeps_accepting_writes() {
     assert_eq!(
         after.entries[1].id,
         EntryId::new(2),
-        "the failed ID was not used"
+        "the failed command did not use up ID 2"
     );
 }
 

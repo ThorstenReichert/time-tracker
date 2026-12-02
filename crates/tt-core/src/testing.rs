@@ -1,6 +1,7 @@
 //! Test support (feature `test-support`): a simulated time zone and clock, and the random
-//! command generator for the model-based property tests (spec §2 "Testing approach"). This is the only module where the purity lints are relaxed, because
-//! tests need tzdb lookups to build a `Ctx`.
+//! command generator for the model-based property tests (spec §2 "Testing approach"). This
+//! is the only module where the purity lints are relaxed, because tests need tzdb lookups to
+//! build a `Ctx`.
 #![allow(clippy::disallowed_methods)]
 
 use jiff::{Span, civil, tz::TimeZone};

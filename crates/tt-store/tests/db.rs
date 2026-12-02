@@ -137,11 +137,13 @@ fn the_catalog_and_the_counters_load_from_the_tables() {
 #[test]
 fn first_overlap_uses_half_open_intervals_and_names_the_earliest_conflict() {
     let mut store = store();
+    // The later ID starts earlier, so "earliest by start" and "lowest ID" give different
+    // answers whenever both entries conflict (R12 names the earliest conflict).
     with_entries(
         &mut store,
         &[
-            entry(1, WEB, None, "2026-10-17T09:00", Some("2026-10-17T10:00")),
-            entry(2, API, None, "2026-10-17T10:00", Some("2026-10-17T11:00")),
+            entry(1, API, None, "2026-10-17T10:00", Some("2026-10-17T11:00")),
+            entry(2, WEB, None, "2026-10-17T09:00", Some("2026-10-17T10:00")),
         ],
     );
     let overlap = |start: &str, end: Option<&str>, except: Option<u64>| {
@@ -159,30 +161,36 @@ fn first_overlap_uses_half_open_intervals_and_names_the_earliest_conflict() {
         overlap("2026-10-17T11:00", Some("2026-10-17T12:00"), None),
         None
     );
-    // Inside, across and around: the earliest conflict by start wins.
+    // Inside one entry.
     assert_eq!(
         overlap("2026-10-17T09:15", Some("2026-10-17T09:45"), None),
-        Some(1)
+        Some(2)
     );
     assert_eq!(
-        overlap("2026-10-17T08:00", Some("2026-10-17T12:00"), None),
+        overlap("2026-10-17T10:15", Some("2026-10-17T10:45"), None),
         Some(1)
+    );
+    // Across and around both: the earliest conflict by start wins, not the lowest ID.
+    assert_eq!(
+        overlap("2026-10-17T08:00", Some("2026-10-17T12:00"), None),
+        Some(2)
     );
     assert_eq!(
         overlap("2026-10-17T09:59", Some("2026-10-17T10:01"), None),
-        Some(1)
+        Some(2)
     );
     // The entry being edited doesn't conflict with itself.
     assert_eq!(
-        overlap("2026-10-17T09:15", Some("2026-10-17T09:45"), Some(1)),
+        overlap("2026-10-17T09:15", Some("2026-10-17T09:45"), Some(2)),
         None
     );
     assert_eq!(
-        overlap("2026-10-17T09:15", Some("2026-10-17T10:30"), Some(1)),
-        Some(2)
+        overlap("2026-10-17T09:15", Some("2026-10-17T10:30"), Some(2)),
+        Some(1)
     );
     // Open-ended: everything that ends after the start.
-    assert_eq!(overlap("2026-10-17T10:30", None, None), Some(2));
+    assert_eq!(overlap("2026-10-17T09:30", None, None), Some(2));
+    assert_eq!(overlap("2026-10-17T10:30", None, None), Some(1));
     assert_eq!(overlap("2026-10-17T11:00", None, None), None);
 }
 
