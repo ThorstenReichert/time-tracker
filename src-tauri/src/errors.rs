@@ -11,7 +11,7 @@ use tt_core::{Catalog, Ctx, DomainError, ItemRef, to_local};
 pub enum ErrorKind {
     /// Rejected by a business rule; nothing changed.
     Domain,
-    /// Saving failed; the app reloaded its data from the database.
+    /// The database failed; nothing was changed.
     Store,
     /// The app accepts no changes (see the status).
     Broken,
@@ -68,6 +68,10 @@ impl UiError {
             AppError::Store(e) => Self {
                 kind: ErrorKind::Store,
                 message: format!("Saving failed, nothing was changed: {e}"),
+            },
+            AppError::Read(e) => Self {
+                kind: ErrorKind::Store,
+                message: format!("Reading failed, nothing was changed: {e}"),
             },
             AppError::Broken(reason) => Self::broken(reason),
             AppError::Locked(path) => Self::broken(format!(

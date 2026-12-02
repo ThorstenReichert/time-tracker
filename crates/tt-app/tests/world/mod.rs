@@ -23,7 +23,7 @@ impl World {
     pub fn app(&self) -> App {
         let app = App::open_in_memory().unwrap();
         for (ctx, cmd) in &self.steps {
-            if let Err(e) = app.execute_v2(ctx, cmd.clone()) {
+            if let Err(e) = app.execute(ctx, cmd.clone()) {
                 panic!("building the world: {cmd:?} failed: {e}");
             }
         }
@@ -31,7 +31,7 @@ impl World {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.app().snapshot_v2().unwrap()
+        self.app().snapshot().unwrap()
     }
 }
 
@@ -50,10 +50,10 @@ pub fn run(world: World, ctx: &Ctx, cmds: impl IntoIterator<Item = Command>) -> 
 /// rejected it. A rejected command and an empty `Changes` must leave the data as it was.
 pub fn when(world: &World, ctx: &Ctx, cmd: Command) -> Result<(Changes, Snapshot), DomainError> {
     let app = world.app();
-    let before = app.snapshot_v2().unwrap();
-    match app.execute_v2(ctx, cmd) {
+    let before = app.snapshot().unwrap();
+    match app.execute(ctx, cmd) {
         Ok(changes) => {
-            let after = app.snapshot_v2().unwrap();
+            let after = app.snapshot().unwrap();
             if changes.is_empty() {
                 assert_eq!(after, before, "no changes, but the data changed");
             } else {
@@ -62,7 +62,7 @@ pub fn when(world: &World, ctx: &Ctx, cmd: Command) -> Result<(Changes, Snapshot
             Ok((changes, after))
         }
         Err(AppError::Domain(e)) => {
-            assert_eq!(app.snapshot_v2().unwrap(), before, "rejected, but written");
+            assert_eq!(app.snapshot().unwrap(), before, "rejected, but written");
             Err(e)
         }
         Err(other) => panic!("not a rule error: {other}"),

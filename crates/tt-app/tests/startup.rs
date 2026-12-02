@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Scratch, WEB, ctx, files_in, raw, setup_catalog};
+use common::{API, Scratch, WEB, ctx, files_in, raw, setup_catalog};
 use tt_app::{App, AppConfig, AppError};
 use tt_core::{Command, Settings, TaskChoice};
 use tt_store::{MIGRATIONS, Migration};
@@ -223,6 +223,80 @@ fn invalid_data_on_load_accepts_no_writes() {
         ),
         Err(AppError::Broken(_))
     ));
+}
+
+#[test]
+fn a_name_clash_written_behind_the_apps_back_accepts_no_writes() {
+    let scratch = Scratch::new();
+    let app = scratch.open("2026-10-17T08:00");
+    setup_catalog(&app);
+    drop(app);
+    // Beta's abbreviation is Acme's name: no index catches a name against an abbreviation,
+    // the check at startup does (R1, R24, R32).
+    raw(&scratch.db())
+        .execute("UPDATE client SET abbreviation = 'acme' WHERE id = 2", [])
+        .unwrap();
+    let app = scratch.open("2026-10-17T09:00");
+    let reason = app.status().broken.expect("broken");
+    assert!(
+        reason.contains("the database holds invalid data"),
+        "{reason}"
+    );
+    assert!(reason.contains("duplicate client name"), "{reason}");
+    assert!(matches!(
+        app.execute(
+            &ctx("2026-10-17T09:00"),
+            Command::Start {
+                project: WEB,
+                task: TaskChoice::NoTask
+            }
+        ),
+        Err(AppError::Broken(_))
+    ));
+}
+
+#[test]
+fn a_0_8_0_database_opens_and_continues_its_ids() {
+    // 0.9.0 adds no migration (R33): a database 0.8.0 wrote has the same schema. Its counters
+    // can be ahead of the last IDs, because deleted rows keep their IDs used (R31).
+    let scratch = Scratch::new();
+    let app = scratch.open("2026-10-17T08:00");
+    setup_catalog(&app);
+    let start = |project| Command::Start {
+        project,
+        task: TaskChoice::NoTask,
+    };
+    app.execute(&ctx("2026-10-17T09:00"), start(WEB)).unwrap();
+    app.execute(&ctx("2026-10-17T10:00"), start(API)).unwrap();
+    app.execute(
+        &ctx("2026-10-17T10:30"),
+        Command::DeleteEntry {
+            id: tt_core::EntryId::new(2),
+        },
+    )
+    .unwrap();
+    drop(app);
+    raw(&scratch.db())
+        .execute("UPDATE counter SET next_id = 7 WHERE name = 'client'", [])
+        .unwrap();
+
+    let app = scratch.open("2026-10-17T11:00");
+    assert_eq!(app.status().broken, None);
+    app.execute(&ctx("2026-10-17T11:00"), start(API)).unwrap();
+    app.execute(
+        &ctx("2026-10-17T11:00"),
+        Command::CreateClient {
+            name: "Gamma".into(),
+            abbreviation: None,
+            rule: tt_core::RoundingRule::default(),
+        },
+    )
+    .unwrap();
+    let snapshot = app.snapshot().unwrap();
+    let ids: Vec<u64> = snapshot.entries.iter().map(|e| e.id.get()).collect();
+    assert_eq!(ids, [1, 3], "entry 2 was deleted; its ID isn't reused");
+    let clients: Vec<u64> = snapshot.catalog.clients().map(|c| c.id.get()).collect();
+    assert_eq!(clients, [1, 2, 7]);
 }
 
 #[test]

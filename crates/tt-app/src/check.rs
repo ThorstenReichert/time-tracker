@@ -13,6 +13,15 @@ pub(crate) enum CheckError {
     Invalid(InvariantViolation),
 }
 
+impl std::fmt::Display for CheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CheckError::Store(e) => write!(f, "{e}"),
+            CheckError::Invalid(v) => write!(f, "{v}"),
+        }
+    }
+}
+
 impl From<StoreError> for CheckError {
     fn from(e: StoreError) -> Self {
         CheckError::Store(e)

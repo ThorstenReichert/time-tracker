@@ -47,17 +47,17 @@ pub fn run() {
             specta.mount_events(app);
             // Startup order (spec §2): the database first, then the drivers.
             let backend = Backend::open(&backend::ctx());
-            let (events_tx, events_rx) = mpsc::channel();
+            let (changes_tx, changes_rx) = mpsc::channel();
             if let Ok(tt) = backend.app() {
-                tt.subscribe(move |events| {
-                    let _ = events_tx.send(events.to_vec());
+                tt.subscribe(move |changes| {
+                    let _ = changes_tx.send(*changes);
                 });
             }
             let first_run = backend.created;
             app.manage(backend);
             app.manage(hotkey::HotkeyStatus::default());
             tray::create(app.handle())?;
-            bridge::start(app.handle().clone(), events_rx);
+            bridge::start(app.handle().clone(), changes_rx);
             hotkey::register_from_settings(app.handle());
             if first_run {
                 enable_autostart_in_release(app.handle());

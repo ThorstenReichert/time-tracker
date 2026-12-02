@@ -308,3 +308,13 @@ once.
   `tt-core/tests/invariants.rs` in step 5. Counter assertions became "the next create gets
   this ID". The `check_invariants()` line after the serde round trip has no counterpart:
   `execute_v2` checks the stored data after every command.
+- Step 4: `tt-app/tests/reload_equality.rs` goes in step 4, not step 5. It compared the
+  in-memory `State` with a reload from disk, and from step 4 on there is no in-memory copy
+  to compare. `load_bench.rs` stays until step 5 (it still builds its data with `apply`).
+- Step 4: `ui/src/bindings.ts` changes by one comment. The doc comment of
+  `ErrorKind::Store` said "the app reloaded its data from the database", which is no longer
+  true; it now says "The database failed; nothing was changed." No type changes, and no UI
+  code changes.
+- Step 4: in `write_path.rs`, the tests that reopen the database keep their names
+  (`…_survives_a_reload_…`, `task_totals_are_the_same_after_a_reload`): they reopen the
+  file, which is still worth testing. Only their `snapshot == load` lines are gone.
