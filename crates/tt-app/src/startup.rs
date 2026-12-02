@@ -24,7 +24,7 @@ pub(crate) fn open(config: AppConfig, ctx: &Ctx) -> Result<App, AppError> {
         inner: Mutex::new(inner),
         warnings,
         subscribers: Mutex::new(Vec::new()),
-        _lock: lock,
+        _lock: Some(lock),
     })
 }
 

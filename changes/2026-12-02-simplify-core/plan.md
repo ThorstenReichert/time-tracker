@@ -294,3 +294,17 @@ once.
   entry", is found at the entry that causes it, so there is nothing left to check at the end.
 - Step 2: `read::task_totals(catalog, &totals, running_task)` takes no `now`. The totals come
   in already computed up to `now` (`Db::task_totals(now)`), so the read model doesn't need it.
+- Step 3: `App::open_in_memory()` takes no `Ctx` (no backup, nothing depends on the time).
+  Next to `execute_v2` there is a test-support `snapshot_v2()` that reads the `Snapshot` from
+  the database; step 4 makes it `snapshot()`. `execute_v2` reloads `State` after each write so
+  the old reads stay current until step 4.
+- Step 3: the ported tests run on a `World` (`tests/world/mod.rs`): the commands that built
+  it, replayed into a fresh in-memory app for each `when`, so one world can be tried with
+  several commands as a `State` could. Errors come back as the `DomainError` inside
+  `AppError::Domain`. The three tests that only hand-build an invalid `State`
+  (`loaded_data_that_breaks_an_invariant_is_detected`,
+  `loaded_data_with_a_name_clashing_with_an_abbreviation_is_detected`,
+  `a_running_entry_on_an_archived_project_breaks_the_invariants`) aren't ported; they move to
+  `tt-core/tests/invariants.rs` in step 5. Counter assertions became "the next create gets
+  this ID". The `check_invariants()` line after the serde round trip has no counterpart:
+  `execute_v2` checks the stored data after every command.

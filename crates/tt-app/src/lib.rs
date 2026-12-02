@@ -3,14 +3,32 @@
 //! here: tt-app only sequences decide, evolve, the database and the subscribers. The driver
 //! builds `Ctx`; tt-app never reads the clock or the time zone.
 
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(
+        dead_code,
+        reason = "only execute_v2 uses it until execute does (plan step 4)"
+    )
+)]
+mod check;
 mod error;
 mod paths;
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(
+        dead_code,
+        reason = "only execute_v2 uses it until execute does (plan step 4)"
+    )
+)]
+mod service;
 mod startup;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::civil;
+#[cfg(feature = "test-support")]
+use tt_core::Snapshot;
 use tt_core::read::{
     self, ArchivedClient, ComboRow, EntryRow, NameCheck, Overview, TaskMatches, TaskTotalsClient,
 };
@@ -21,6 +39,7 @@ use tt_store::{MIGRATIONS, Migration, Store};
 
 pub use error::AppError;
 pub use paths::{app_data_dir, default_backup_dir, live_db_path};
+pub use service::Changes;
 
 /// Where and how to open the database.
 #[derive(Debug, Clone)]
@@ -67,8 +86,9 @@ pub struct App {
     inner: Mutex<Inner>,
     warnings: Vec<String>,
     subscribers: Mutex<Vec<Subscriber>>,
-    // Held for the lifetime of the app: one process per database file.
-    _lock: tt_store::DbLock,
+    // Held for the lifetime of the app: one process per database file. `None` only for an
+    // in-memory database.
+    _lock: Option<tt_store::DbLock>,
 }
 
 impl App {
@@ -268,5 +288,57 @@ impl App {
             Inner::Broken { reason } => AppError::Broken(reason.clone()),
             Inner::Ready { .. } => unreachable!("only called when broken"),
         }
+    }
+}
+
+/// The services' write path next to `decide` while the core is being simplified
+/// (changes/2026-12-02-simplify-core, plan step 3); `execute` takes it over in step 4.
+#[cfg(feature = "test-support")]
+impl App {
+    /// An app on a fresh in-memory database, for tests: no file, no lock, no backup.
+    pub fn open_in_memory() -> Result<App, AppError> {
+        let store = Store::open_in_memory(MIGRATIONS)?;
+        let state = store.load()?;
+        Ok(App {
+            inner: Mutex::new(Inner::Ready { state, store }),
+            warnings: Vec::new(),
+            subscribers: Mutex::new(Vec::new()),
+            _lock: None,
+        })
+    }
+
+    /// Executes `cmd` through its service in one write transaction, then checks the stored
+    /// data (debug builds and tests) and reloads `State`, so the reads stay current.
+    pub fn execute_v2(&self, ctx: &Ctx, cmd: Command) -> Result<Changes, AppError> {
+        let mut inner = self.lock();
+        let Inner::Ready { state, store } = &mut *inner else {
+            return Err(self.broken_error(&inner));
+        };
+        let changes = store.write(|db| service::run(db, ctx, &cmd))?;
+        if cfg!(debug_assertions) {
+            match store.read(check::check_stored) {
+                Ok(()) => {}
+                Err(check::CheckError::Store(e)) => return Err(AppError::Store(e)),
+                Err(check::CheckError::Invalid(v)) => {
+                    panic!("{cmd:?} left invalid data: {v}")
+                }
+            }
+        }
+        *state = store.load()?;
+        Ok(changes)
+    }
+
+    /// Everything stored, read from the database.
+    pub fn snapshot_v2(&self) -> Result<Snapshot, AppError> {
+        let inner = self.lock();
+        let Inner::Ready { store, .. } = &*inner else {
+            return Err(self.broken_error(&inner));
+        };
+        store.read(|db| {
+            Ok(Snapshot {
+                catalog: db.catalog()?,
+                entries: db.all_entries()?,
+            })
+        })
     }
 }
